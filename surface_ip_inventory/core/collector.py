@@ -24,8 +24,8 @@ def _utc_now_iso() -> str:
 def run_collection(
     *,
     providers: list[tuple[BaseProvider, str]],
-    scope: ScopeFilter,
-    scope_path: Path | str,
+    scope: ScopeFilter | None = None,
+    scope_path: Path | str | None = None,
     max_results: int,
     output_txt: Path | str,
     secrets_to_redact: tuple[str, ...] = (),
@@ -121,8 +121,8 @@ def run_collection(
     summary = CollectionSummary(
         started_at=started_at,
         finished_at=finished_at,
-        scope_path=str(scope_path),
-        scope_summary=scope.summary_dict(),
+        scope_path=str(scope_path) if scope_path is not None else None,
+        scope_summary=scope.summary_dict() if scope is not None else {"mode": "unscoped"},
         output_txt=str(txt_path),
         output_csv=str(csv_path),
         output_json=str(json_path),

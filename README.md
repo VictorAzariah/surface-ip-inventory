@@ -10,7 +10,20 @@ A modular Python CLI tool for collecting, validating, deduplicating, and scope-f
 
 Inspired by Shodan's Facet Analysis view (`ip` facet counts ranked alongside total matching results), `surface-ip-inventory` unifies multi-provider IP collection into one repeatable terminal workflow with strict scope enforcement, built-in Shodan & FOFA query catalogs, and clean, automation-ready output files.
 
-> **Authorization Required:** This tool must ONLY be run against domains, ASNs, and IP ranges that you own or have explicit written permission to assess. It requires a mandatory `scope.json` file and explicit authorization confirmation before running any collection.
+```text
+  ====================================================================
+     ____              __                  ___ ____
+    / ___| _   _ _ __ / _| __ _  ___ ___  |_ _|  _ \
+    \___ \| | | | '__| |_ / _` |/ __/ _ \  | || |_) |
+     ___) | |_| | |  |  _| (_| | (_|  __/  | ||  __/
+    |____/ \__,_|_|  |_|  \__,_|\___\___| |___|_|    I N V E N T O R Y
+
+      External Attack-Surface OSINT Collector  |  v1.3.0
+      Shodan  *  FOFA  *  Censys  *  ZoomEye
+  ====================================================================
+```
+
+> **Authorization Notice:** Always ensure your queries and usage comply with your authorization and each provider's Terms of Service. `--scope scope.json` is **optional** — pass it whenever you want to filter results down to specific CIDRs, ASNs, or domains. Explicit confirmation (`YES` interactively or `--authorized` in non-interactive shells) is still required before running `collect`.
 
 ## Quick Start
 
@@ -60,7 +73,8 @@ It performs **no active scanning, no exploitation, no vulnerability probing, no 
 
 - **Multi-provider adapter architecture**: Shodan, FOFA, Censys (Platform v3 & legacy Search v2), and ZoomEye v2 out of the box.
 - **Provider-specific query syntax**: Supply distinct queries per provider via CLI flags, JSON query files, or environment variables.
-- **Mandatory authorized-scope enforcement**: Requires `scope.json` with concrete CIDRs, ASNs, and/or domains; rejects unrestricted ranges (`0.0.0.0/0`, `::/0`, IPv4 `< /8`, IPv6 `< /16`) and wildcard-only domains.
+- **Optional scope filtering (`--scope`):** Filter returned IPs against `scope.json` (CIDRs, ASNs, domains) when assessing specific assets, or omit `--scope` to collect all valid IPs returned by your query (with authorization confirmation still enforced). Rejects unrestricted ranges (`0.0.0.0/0`, `::/0`, IPv4 `< /8`, IPv6 `< /16`) and wildcard-only domains whenever `scope.json` is provided.
+- **ASCII art CLI banner:** Pure-ASCII terminal banner compatible with Windows PowerShell and Linux terminals (hide anytime with `--no-banner`; automatically omitted from JSON and `ips.txt` outputs).
 - **Explicit authorization gate**: Prompts for interactive `YES` confirmation (or requires `--authorized` in non-interactive shells) before querying any API.
 - **Official facet/count collection**: Queries Shodan's `/shodan/host/count` (`facets=ip`) to collect official per-IP matching counts without inventing counts when an API does not provide them.
 - **Strict IP validation & normalization**: Extracts IPv4 and IPv6 addresses, normalizes compressed IPv6 notation and unwraps IPv4-mapped IPv6 (`::ffff:x.x.x.x`), rejects malformed values, and sorts numerically (IPv4 before IPv6).
@@ -237,7 +251,9 @@ python main.py providers
 
 ## 7. Scope Configuration & Authorization
 
-Copy `scope.json.example` to `scope.json`:
+`--scope scope.json` is **optional**. When provided, it restricts saved IPs to only the listed CIDRs, ASNs, and domains; when omitted, all valid IPs returned by your API query are saved and tagged as `unscoped` in `summary.csv` and `summary.json`.
+
+To enable scope filtering, copy `scope.json.example` to `scope.json`:
 
 **Windows (PowerShell):**
 
@@ -372,6 +388,8 @@ python main.py collect --all --queries-file queries.json --scope scope.json
 
 | Flag | Description |
 | :--- | :--- |
+| `--no-banner` | Hide the ASCII art banner in terminal output (global option). |
+| `--scope <path>` | Optional `scope.json` file to restrict saved IPs to authorized CIDRs, ASNs, and domains. |
 | `--output <path>` | Custom output path for the clean IP list (default: `results/ips.txt`). Supporting files are written in the same directory. |
 | `--append` | Merge new in-scope IPs with existing valid IPs in `--output` while removing duplicates (including IPv4-mapped IPv6 and uncompressed IPv6 variants) and keeping the file sorted. |
 | `--max-results <int>` | Maximum raw records to fetch per provider (default: `100` or `DEFAULT_MAX_RESULTS`). |

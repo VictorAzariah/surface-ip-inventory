@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from surface_ip_inventory import __version__
+from surface_ip_inventory.banner import render_banner
 from surface_ip_inventory.config import DEFAULT_OUTPUT_TXT, AppConfig, redact_secrets
 from surface_ip_inventory.core.collector import run_collection
 from surface_ip_inventory.core.exporter import format_terminal_summary
@@ -62,8 +63,10 @@ def _positive_float(value: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="surface-ip-inventory",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Authorized external attack-surface IP collection CLI using official "
+            f"{render_banner()}\n\n"
+            "Authorized external attack-surface IP collection CLI using official\n"
             "internet asset-search APIs (Shodan, FOFA, Censys, ZoomEye)."
         ),
     )
@@ -76,6 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--update",
         action="store_true",
         help="Check GitHub for new updates and install them safely (git fast-forward or pip upgrade).",
+    )
+    parser.add_argument(
+        "--no-banner",
+        action="store_true",
+        help="Hide the ASCII art banner in terminal output.",
     )
     parser.add_argument(
         "--env-file",
@@ -152,8 +160,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     collect.add_argument(
         "--scope",
-        required=True,
-        help="Mandatory path to scope.json defining authorized CIDRs, ASNs, and domains.",
+        required=False,
+        default=None,
+        help=(
+            "Optional path to scope.json defining authorized CIDRs, ASNs, and domains. "
+            "When omitted, all valid IPs returned by your API query are kept."
+        ),
     )
     collect.add_argument(
         "--query",
@@ -341,29 +353,40 @@ def _resolve_queries(
     return resolved
 
 
-def _confirm_authorization(scope: ScopeFilter, scope_path: str, authorized_flag: bool) -> bool:
+def _confirm_authorization(
+    scope: ScopeFilter | None,
+    scope_path: str | None,
+    authorized_flag: bool,
+) -> bool:
     if authorized_flag:
         return True
 
     print("Authorization Notice", file=sys.stderr)
-    print(f"Loaded scope from: {scope_path}", file=sys.stderr)
-    print(scope.format_summary(), file=sys.stderr)
+    if scope is not None and scope_path is not None:
+        print(f"Loaded scope from: {scope_path}", file=sys.stderr)
+        print(scope.format_summary(), file=sys.stderr)
+    else:
+        print(
+            "Warning: No --scope file provided (unscoped collection). All valid IPs "
+            "returned by the API query will be saved.",
+            file=sys.stderr,
+        )
     print(
-        "This tool must ONLY be used against infrastructure you own or have explicit "
-        "written permission to assess.",
+        "This tool must ONLY be used in accordance with your authorization and each "
+        "provider's Terms of Service.",
         file=sys.stderr,
     )
 
     if not sys.stdin.isatty():
         print(
             "Error: Non-interactive session detected. Pass --authorized to explicitly confirm "
-            "authorization for the scope above.",
+            "authorization.",
             file=sys.stderr,
         )
         return False
 
     try:
-        answer = input("Type 'YES' to confirm you are authorized to assess this scope: ")
+        answer = input("Type 'YES' to confirm you are authorized to run this collection: ")
     except (EOFError, KeyboardInterrupt):
         print("\nAuthorization not confirmed. Aborting.", file=sys.stderr)
         return False
@@ -419,12 +442,18 @@ def _cmd_queries(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(catalogs_to_dict(filtered), indent=2))
     else:
+        if not args.no_banner:
+            print(render_banner())
+            print()
         print(format_query_catalog(filtered))
     return 0
 
 
-def _cmd_providers(config: AppConfig) -> int:
+def _cmd_providers(config: AppConfig, *, show_banner: bool = True) -> int:
     providers = build_providers(config)
+    if show_banner:
+        print(render_banner())
+        print()
     print("=" * 72)
     print("Supported OSINT Asset-Search Providers")
     print("=" * 72)
@@ -455,11 +484,13 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
 
     max_results = args.max_results if args.max_results is not None else config.default_max_results
 
-    try:
-        scope = ScopeFilter.from_file(args.scope)
-    except ScopeError as exc:
-        print(f"Scope error: {exc}", file=sys.stderr)
-        return 2
+    scope: ScopeFilter | None = None
+    if args.scope:
+        try:
+            scope = ScopeFilter.from_file(args.scope)
+        except ScopeError as exc:
+            print(f"Scope error: {exc}", file=sys.stderr)
+            return 2
 
     all_providers = build_providers(config)
     try:
@@ -504,7 +535,7 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
         if is_main_thread and previous_handler is not None:
             signal.signal(signal.SIGINT, previous_handler)
 
-    print(format_terminal_summary(summary))
+    print(format_terminal_summary(summary, include_banner=not args.no_banner))
 
     if summary.interrupted:
         return 130
@@ -540,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "providers":
-            return _cmd_providers(config)
+            return _cmd_providers(config, show_banner=not args.no_banner)
         if args.command == "queries":
             return _cmd_queries(args)
         if args.command == "collect":

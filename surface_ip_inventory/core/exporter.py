@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
+from surface_ip_inventory.banner import render_banner
 from surface_ip_inventory.core.ip_validator import sort_ips, validate_ip
 from surface_ip_inventory.core.models import CollectionSummary
 
@@ -179,14 +180,16 @@ def export_results(
     return written_count, skipped_existing
 
 
-def format_terminal_summary(summary: CollectionSummary) -> str:
+def format_terminal_summary(summary: CollectionSummary, *, include_banner: bool = True) -> str:
     """Format a Shodan-facet-inspired terminal summary report."""
-    lines: list[str] = [
-        SEPARATOR,
-        "       OSINT IP COLLECTION TOOL",
-        SEPARATOR,
-        "",
-    ]
+    lines: list[str] = []
+    if include_banner:
+        lines.extend([render_banner(), ""])
+    else:
+        lines.extend([SEPARATOR, "       OSINT IP COLLECTION TOOL", SEPARATOR, ""])
+
+    if summary.scope_path is None:
+        lines.extend(["Scope          : Unscoped (no --scope filter)", ""])
 
     for index, stat in enumerate(summary.provider_stats):
         if index > 0:
@@ -196,6 +199,11 @@ def format_terminal_summary(summary: CollectionSummary) -> str:
         total_label = (
             "N/A" if stat.total_results is None else str(stat.total_results)
         )
+        oos_label = (
+            "0 (unscoped)"
+            if summary.scope_path is None
+            else str(stat.out_of_scope_unique_ips)
+        )
         lines.extend(
             [
                 f"Provider       : {stat.display_name}",
@@ -204,7 +212,7 @@ def format_terminal_summary(summary: CollectionSummary) -> str:
                 f"Total Results  : {total_label}",
                 f"Collected IPs  : {stat.in_scope_unique_ips}",
                 f"Duplicates     : {stat.duplicate_records}",
-                f"Out-of-Scope   : {stat.out_of_scope_unique_ips}",
+                f"Out-of-Scope   : {oos_label}",
             ]
         )
 

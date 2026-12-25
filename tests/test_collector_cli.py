@@ -258,3 +258,57 @@ def test_cli_collect_append_prevents_duplicate_ips_across_runs(
     assert lines == ["203.0.113.2", "203.0.113.10", "203.0.113.30"]
     assert len(lines) == len(set(lines))
 
+
+def test_cli_collect_without_scope_keeps_all_valid_ips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out_txt = tmp_path / "results" / "ips.txt"
+    stub = _StubProvider(
+        "shodan",
+        result=ProviderResult(
+            provider="shodan",
+            display_name="Shodan",
+            query='http.html:"WordPress"',
+            total_results=2,
+            records=[
+                AssetRecord(ip="203.0.113.10", provider="shodan"),
+                AssetRecord(ip="192.0.2.50", provider="shodan"),
+            ],
+        ),
+    )
+    monkeypatch.setattr(cli, "build_providers", lambda _cfg: {"shodan": stub})
+
+    code = cli.main(
+        [
+            "collect",
+            "--provider",
+            "shodan",
+            "--query",
+            'http.html:"WordPress"',
+            "--output",
+            str(out_txt),
+            "--authorized",
+        ]
+    )
+    stdout = capsys.readouterr().out
+
+    assert code == 0
+    assert out_txt.read_text(encoding="utf-8") == "192.0.2.50\n203.0.113.10\n"
+    assert "Unscoped (no --scope filter)" in stdout
+    assert "I N V E N T O R Y" in stdout
+
+    summary_json = json.loads((tmp_path / "results" / "summary.json").read_text(encoding="utf-8"))
+    assert summary_json["scope_path"] is None
+    assert summary_json["scope"] == {"mode": "unscoped"}
+
+
+def test_cli_no_banner_and_json_clean(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["--no-banner", "providers"]) == 0
+    out = capsys.readouterr().out
+    assert "I N V E N T O R Y" not in out
+
+    assert cli.main(["queries", "--shodan", "--category", "tls", "--json"]) == 0
+    json_out = capsys.readouterr().out
+    parsed = json.loads(json_out)
+    assert "shodan" in parsed
+

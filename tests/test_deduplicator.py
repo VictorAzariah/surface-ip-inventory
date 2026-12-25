@@ -115,3 +115,24 @@ def test_ipv4_mapped_and_ipv6_case_variants_never_duplicate() -> None:
     assert agg.cross_provider_duplicates == 2
     assert agg.total_duplicates_removed == 3
 
+
+def test_unscoped_deduplication_keeps_all_valid_ips() -> None:
+    shodan = ProviderResult(
+        provider="shodan",
+        display_name="Shodan",
+        query='http.html:"WordPress"',
+        total_results=3,
+        records=[
+            AssetRecord(ip="203.0.113.10", provider="shodan"),
+            AssetRecord(ip="192.0.2.99", provider="shodan"),
+            AssetRecord(ip="::ffff:192.0.2.99", provider="shodan"),
+            AssetRecord(ip="bad-ip", provider="shodan"),
+        ],
+    )
+    agg = deduplicate_and_filter([shodan], scope=None)
+    assert [item.ip for item in agg.ips] == ["192.0.2.99", "203.0.113.10"]
+    assert agg.total_out_of_scope_unique_ips == 0
+    assert agg.total_duplicates_removed == 1
+    assert agg.total_invalid_ips == 1
+    assert all(item.scope_matches == ["unscoped"] for item in agg.ips)
+

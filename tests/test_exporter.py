@@ -150,7 +150,8 @@ def test_format_terminal_summary_matches_reference_layout(tmp_path: Path) -> Non
     summary = _sample_summary(tmp_path)
     rendered = format_terminal_summary(summary)
 
-    assert "OSINT IP COLLECTION TOOL" in rendered
+    assert "External Attack-Surface OSINT Collector" in rendered
+    assert "I N V E N T O R Y" in rendered
     assert "Provider       : Shodan" in rendered
     assert 'Search Query   : http.html:"WordPress"' in rendered
     assert "Total Results  : 100" in rendered
@@ -158,6 +159,10 @@ def test_format_terminal_summary_matches_reference_layout(tmp_path: Path) -> Non
     assert "203.0.113.10             12" in rendered
     assert "2001:db8::1              N/A" in rendered
     assert summary.output_txt in rendered
+
+    plain = format_terminal_summary(summary, include_banner=False)
+    assert "OSINT IP COLLECTION TOOL" in plain
+    assert "I N V E N T O R Y" not in plain
 
 
 def test_export_results_append_merges_and_prevents_duplicates(tmp_path: Path) -> None:

@@ -95,8 +95,8 @@ class CollectionSummary:
 
     started_at: str
     finished_at: str
-    scope_path: str
-    scope_summary: dict[str, list[str]]
+    scope_path: str | None
+    scope_summary: dict[str, Any]
     output_txt: str
     output_csv: str
     output_json: str

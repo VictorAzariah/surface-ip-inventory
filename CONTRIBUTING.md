@@ -25,7 +25,7 @@ pytest -v
 ## Security & Scope Rules
 
 - Never commit `.env` files, API keys, personal access tokens, private `scope.json` files, or real target results.
-- Do not weaken mandatory `scope.json` validation or authorization confirmation.
+- Do not weaken `scope.json` validation (when supplied) or authorization confirmation.
 - Keep this tool strictly passive (official API queries only — no active scanning or exploitation).
 
 ## Pull Requests

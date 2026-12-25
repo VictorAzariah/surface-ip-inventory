@@ -77,12 +77,13 @@ def _derive_provider_status(result: ProviderResult, has_usable_data: bool) -> st
 
 def deduplicate_and_filter(
     results: list[ProviderResult],
-    scope: ScopeFilter,
+    scope: ScopeFilter | None = None,
     *,
     top_n: int = 10,
 ) -> AggregationResult:
-    """Deduplicate records across pages/providers and enforce authorized scope filtering.
+    """Deduplicate records across pages/providers and optionally filter by scope.
 
+    When `scope` is None, all validated IPs are kept and tagged as `unscoped`.
     Per-IP matching counts are preserved strictly from official API facet responses.
     Counts are never fabricated when an API does not supply them.
     """
@@ -147,6 +148,9 @@ def deduplicate_and_filter(
         oos_records = 0
 
         for entry in seen_in_provider.values():
+            if scope is None:
+                in_scope_entries.append((entry, ["unscoped"]))
+                continue
             matches = scope.match_ip(entry.ip)
             matches.extend(scope.match_asns(sorted(entry.asns)))
             matches.extend(scope.match_domains(sorted(entry.domains)))
