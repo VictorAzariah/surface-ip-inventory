@@ -183,3 +183,27 @@ def test_cli_auto_falls_back_to_free_providers_without_keys(
     ]
     assert "Urlscan (Free)" in stdout
     assert "Hackertarget (Free)" in stdout
+
+
+def test_urlscan_warns_when_hitting_anonymous_100_row_cap() -> None:
+    rows = [
+        {
+            "task": {"domain": f"site{i % 5}.example.com"},
+            "page": {"ip": f"203.0.113.{i % 5 + 1}", "domain": f"site{i % 5}.example.com"},
+            "sort": [1000 - i, f"id-{i}"],
+        }
+        for i in range(100)
+    ]
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"total": 5000, "results": rows})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        res = UrlscanProvider(AppConfig(), client=client, sleep_fn=lambda _: None).search(
+            "php", max_results=100
+        )
+
+    assert len(res.records) == 100
+    assert res.truncated is True
+    assert any("anonymous limit of 100" in w for w in res.warnings)
+    assert any("--urlscan-key" in w for w in res.warnings)

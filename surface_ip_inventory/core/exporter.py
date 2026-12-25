@@ -210,6 +210,7 @@ def format_terminal_summary(summary: CollectionSummary, *, include_banner: bool 
                 f"Search Query   : {stat.query}",
                 f"Status         : {stat.status}",
                 f"Total Results  : {total_label}",
+                f"Raw Records    : {stat.raw_records}",
                 f"Collected IPs  : {stat.in_scope_unique_ips}",
                 f"Duplicates     : {stat.duplicate_records}",
                 f"Out-of-Scope   : {oos_label}",

@@ -18,7 +18,7 @@ Inspired by Shodan's Facet Analysis view (`ip` facet counts ranked alongside tot
      ___) | |_| | |  |  _| (_| | (_|  __/  | ||  __/
     |____/ \__,_|_|  |_|  \__,_|\___\___| |___|_|    I N V E N T O R Y
 
-      [>] External Attack-Surface OSINT Collector  |  v1.5.0
+      [>] External Attack-Surface OSINT Collector  |  v1.5.1
       [*] Shodan * FOFA * Censys * ZoomEye * URLScan * HackerTarget
   ====================================================================
 ```

@@ -116,10 +116,10 @@ class UrlscanProvider(BaseProvider):
         limit = min(max(1, max_results), cap)
         if max_results > cap:
             result.truncated = True
-            mode = "authenticated free" if has_key else "anonymous no-key"
-            result.warnings.append(
-                f"URLScan {mode} search caps results at {cap}; requested {max_results}."
-            )
+            if has_key:
+                result.warnings.append(
+                    f"URLScan authenticated free search caps results at {cap}; requested {max_results}."
+                )
 
         headers: dict[str, str] = {"Accept": "application/json"}
         if self.config.urlscan_api_key:
@@ -194,6 +194,15 @@ class UrlscanProvider(BaseProvider):
                     break
                 seen_cursors.add(cursor)
                 search_after = cursor
+
+            if not has_key and (len(result.records) >= cap or max_results > cap):
+                result.truncated = True
+                result.warnings.append(
+                    "Hit URLScan.io's anonymous limit of 100 scan rows per query (many scans share IPs). "
+                    "For more unique IPs without scraping: pass a FREE --urlscan-key (1,000/query), "
+                    "or a free Shodan/FOFA/Censys API key, or refine your query (e.g. technologies:\"PHP\" "
+                    "or page.server:\"PHP\")."
+                )
         finally:
             if should_close:
                 client.close()
