@@ -24,6 +24,7 @@ from surface_ip_inventory.core.query_catalog import (
 )
 from surface_ip_inventory.core.scope_filter import ScopeError, ScopeFilter
 from surface_ip_inventory.providers import PROVIDER_ORDER, BaseProvider, build_providers
+from surface_ip_inventory.updater import perform_update
 
 
 def _configure_logging(verbose: bool) -> None:
@@ -72,11 +73,16 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
+        "--update",
+        action="store_true",
+        help="Check GitHub for new updates and install them safely (git fast-forward or pip upgrade).",
+    )
+    parser.add_argument(
         "--env-file",
         default=None,
         help="Optional path to a .env file containing API credentials.",
     )
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers = parser.add_subparsers(dest="command", required=False)
 
     # `providers` subcommand
     subparsers.add_parser(
@@ -507,9 +513,29 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
     return 0
 
 
+def _cmd_update() -> int:
+    result = perform_update()
+    stream = sys.stdout if result.ok else sys.stderr
+    print(result.message, file=stream)
+    for detail in result.details:
+        print(f"  {detail}", file=stream)
+    return 0 if result.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.update:
+        try:
+            return _cmd_update()
+        except KeyboardInterrupt:
+            print("\nUpdate cancelled by user.", file=sys.stderr)
+            return 130
+
+    if not args.command:
+        parser.error("the following arguments are required: command (or pass --update)")
+
     config = AppConfig.from_env(env_file=args.env_file)
 
     try:

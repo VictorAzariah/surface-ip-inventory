@@ -166,6 +166,19 @@ python -m surface_ip_inventory providers
 
 > **Note:** On modern Python (3.12+/3.13+), `pip install .` (which invokes `setup.py` via `setuptools.build_meta`) is preferred over legacy `python setup.py install`, which setuptools has deprecated.
 
+### Keeping Up to Date (`--update`)
+
+Fetch and apply updates directly from GitHub at any time:
+
+```bash
+surface-ip-inventory --update
+# Or from a source clone:
+python main.py --update
+```
+
+- **Git clone / editable install:** Fetches `origin` (with tags), verifies a clean working tree, fast-forwards safely (`git pull --ff-only`), and refreshes dependencies if `requirements.txt`, `setup.py`, or `pyproject.toml` changed. Never overwrites local changes or `.env` / `scope.json` / `results/`.
+- **pip / pipx install:** Checks the latest GitHub Release tag and upgrades via `pip install --upgrade git+https://github.com/VictorAzariah/surface-ip-inventory.git` (or prints the `pipx upgrade` command inside a `pipx` environment).
+
 To run the unit test suite (works with either method):
 
 ```bash
