@@ -9,9 +9,13 @@ import pytest
 
 from surface_ip_inventory import cli
 from surface_ip_inventory.config import AppConfig
+from surface_ip_inventory.core.dorks import format_google_dorks, generate_google_dorks
 from surface_ip_inventory.core.models import AssetRecord, ProviderResult
 from surface_ip_inventory.providers.base import BaseProvider
+from surface_ip_inventory.providers.certspotter import CertSpotterProvider
+from surface_ip_inventory.providers.crtsh import CrtshProvider
 from surface_ip_inventory.providers.hackertarget import HackerTargetProvider
+from surface_ip_inventory.providers.searxng import SearxngProvider
 from surface_ip_inventory.providers.shodan import ShodanProvider
 from surface_ip_inventory.providers.urlscan import (
     UrlscanProvider,
@@ -153,6 +157,8 @@ def test_cli_auto_falls_back_to_free_providers_without_keys(
             "shodan": ShodanProvider(cfg),
             "urlscan": _FakeFree("urlscan", ["203.0.113.10", "203.0.113.20"]),
             "hackertarget": _FakeFree("hackertarget", ["203.0.113.10", "203.0.113.30"]),
+            "crtsh": _FakeFree("crtsh", ["203.0.113.40"]),
+            "certspotter": _FakeFree("certspotter", ["203.0.113.30", "203.0.113.50"]),
         },
     )
 
@@ -175,14 +181,21 @@ def test_cli_auto_falls_back_to_free_providers_without_keys(
     assert seen_calls == [
         ("urlscan", "page.domain:example.com"),
         ("hackertarget", "example.com"),
+        ("crtsh", "example.com"),
+        ("certspotter", "example.com"),
     ]
     assert out_txt.read_text(encoding="utf-8").splitlines() == [
         "203.0.113.10",
         "203.0.113.20",
         "203.0.113.30",
+        "203.0.113.40",
+        "203.0.113.50",
     ]
     assert "Urlscan (Free)" in stdout
     assert "Hackertarget (Free)" in stdout
+    assert "Crtsh (Free)" in stdout
+    assert "Certspotter (Free)" in stdout
+    assert "Google Dork Suggestions" in stdout
 
 
 def test_urlscan_warns_when_hitting_anonymous_100_row_cap() -> None:
@@ -207,3 +220,74 @@ def test_urlscan_warns_when_hitting_anonymous_100_row_cap() -> None:
     assert res.truncated is True
     assert any("anonymous limit of 100" in w for w in res.warnings)
     assert any("--urlscan-key" in w for w in res.warnings)
+
+
+def test_crtsh_and_certspotter_ct_logs_with_mocked_dns() -> None:
+    def crtsh_handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["q"] == "%.example.com"
+        assert request.url.params["output"] == "json"
+        return httpx.Response(
+            200,
+            json=[
+                {"name_value": "*.example.com\napi.example.com\nother.org"},
+                {"name_value": "www.example.com"},
+            ],
+        )
+
+    def resolver(host: str) -> list[str]:
+        return {
+            "example.com": ["203.0.113.1"],
+            "api.example.com": ["203.0.113.2"],
+            "www.example.com": ["203.0.113.3"],
+        }.get(host, [])
+
+    with httpx.Client(transport=httpx.MockTransport(crtsh_handler)) as client:
+        res = CrtshProvider(AppConfig(), client=client, resolver_fn=resolver).search("example.com", 50)
+    assert [r.ip for r in res.records] == ["203.0.113.1", "203.0.113.2", "203.0.113.3"]
+    assert not res.errors
+
+    def cs_handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["domain"] == "example.com"
+        return httpx.Response(
+            200,
+            json=[{"dns_names": ["api.example.com", "evil-example.com"]}],
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(cs_handler)) as client:
+        cs_res = CertSpotterProvider(AppConfig(), client=client, resolver_fn=resolver).search(
+            "example.com", 50
+        )
+    assert [r.ip for r in cs_res.records] == ["203.0.113.2"]
+    assert not cs_res.errors
+
+
+def test_searxng_dork_api_and_google_dork_generator() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/search"
+        assert request.url.params["format"] == "json"
+        if request.url.params.get("pageno") != "1":
+            return httpx.Response(200, json={"results": []})
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"url": "https://blog.example.com/index.php"},
+                    {"url": "http://203.0.113.99/login.php"},
+                ]
+            },
+        )
+
+    cfg = AppConfig(searxng_url="http://localhost:8080")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        res = SearxngProvider(
+            cfg,
+            client=client,
+            resolver_fn=lambda host: ["203.0.113.88"] if host == "blog.example.com" else [],
+        ).search("inurl:.php", max_results=20)
+    assert [r.ip for r in res.records] == ["203.0.113.88", "203.0.113.99"]
+    assert not res.errors
+
+    # Google dork generator produces manual copy-paste dorks (no scraping).
+    assert "site:example.com" in generate_google_dorks("example.com")
+    assert "inurl:.php" in generate_google_dorks("php")
+    assert "intentionally disabled" in format_google_dorks("php")

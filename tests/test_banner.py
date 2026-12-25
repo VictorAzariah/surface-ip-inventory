@@ -15,7 +15,7 @@ def test_render_banner_plain_is_pure_ascii_and_compact() -> None:
     assert f"v{__version__}" in banner
     assert "I N V E N T O R Y" in banner
     assert "URLScan" in banner
-    assert "HackerTarget" in banner
+    assert "crt.sh" in banner
     assert all(len(line) <= 78 for line in banner.splitlines())
 
     no_rule = render_banner(include_rule=False, color=False)

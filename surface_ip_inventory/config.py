@@ -23,6 +23,9 @@ PROVIDER_QUERY_ENV_VARS: dict[str, str] = {
     "zoomeye": "ZOOMEYE_QUERY",
     "urlscan": "URLSCAN_QUERY",
     "hackertarget": "HACKERTARGET_QUERY",
+    "crtsh": "CRTSH_QUERY",
+    "certspotter": "CERTSPOTTER_QUERY",
+    "searxng": "SEARXNG_QUERY",
 }
 
 _SENSITIVE_PARAM_RE = re.compile(
@@ -76,6 +79,7 @@ class AppConfig:
     censys_org_id: str | None = None
     zoomeye_api_key: str | None = None
     urlscan_api_key: str | None = None
+    searxng_url: str | None = None
     default_queries: dict[str, str] = field(default_factory=dict)
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT
     max_retries: int = DEFAULT_MAX_RETRIES
@@ -103,6 +107,7 @@ class AppConfig:
             censys_org_id=_clean_env("CENSYS_ORG_ID"),
             zoomeye_api_key=_clean_env("ZOOMEYE_API_KEY"),
             urlscan_api_key=_clean_env("URLSCAN_API_KEY"),
+            searxng_url=_clean_env("SEARXNG_URL"),
             default_queries=queries,
             request_timeout=_parse_float("REQUEST_TIMEOUT", DEFAULT_REQUEST_TIMEOUT, 1.0),
             max_retries=_parse_int("MAX_RETRIES", DEFAULT_MAX_RETRIES, 0),

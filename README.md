@@ -18,8 +18,8 @@ Inspired by Shodan's Facet Analysis view (`ip` facet counts ranked alongside tot
      ___) | |_| | |  |  _| (_| | (_|  __/  | ||  __/
     |____/ \__,_|_|  |_|  \__,_|\___\___| |___|_|    I N V E N T O R Y
 
-      [>] External Attack-Surface OSINT Collector  |  v1.5.1
-      [*] Shodan * FOFA * Censys * ZoomEye * URLScan * HackerTarget
+      [>] External Attack-Surface OSINT Collector  |  v1.6.0
+      [*] Shodan * FOFA * Censys * ZoomEye * URLScan * crt.sh * +Free
   ====================================================================
 ```
 *(In interactive terminals, the banner renders with a cyan -> blue -> magenta ANSI gradient and neon accents; respects `NO_COLOR`, non-TTY pipes, and `--no-banner`.)*
@@ -100,8 +100,14 @@ It performs **no active scanning, no exploitation, no vulnerability probing, no 
 | **ZoomEye** | `zoomeye` | `ZOOMEYE_API_KEY` | `POST /v2/search` | No (`N/A`) |
 | **URLScan.io (Free)** | `urlscan` | None required (`URLSCAN_API_KEY` optional) | `GET /api/v1/search/` | No (`N/A`) |
 | **HackerTarget (Free)** | `hackertarget` | None required | `GET /hostsearch/?q=<domain>` | No (`N/A`) |
+| **crt.sh CT Logs (Free)** | `crtsh` | None required | `GET https://crt.sh/?q=%.<domain>&output=json` (+ OS DNS) | No (`N/A`) |
+| **Cert Spotter (Free)** | `certspotter` | None required | `GET /v1/issuances?domain=<domain>` (+ OS DNS) | No (`N/A`) |
+| **SearXNG Dork API (Custom)** | `searxng` | `SEARXNG_URL` / `--searxng-url` (no key) | `GET <url>/search?format=json` (+ OS DNS) | No (`N/A`) |
 
-> **No API Keys? Free Mode Works Out of the Box:** When no API keys are configured (via `.env`, env vars, or `--*-key` flags), `collect` automatically falls back to official free unauthenticated public APIs — **URLScan.io** (up to 100 anonymous results/query) and, for domain queries, **HackerTarget Host Search** (up to 50 hosts/query, ~20 req/day). Shodan/FOFA-style queries are translated automatically where possible. No scraping or auth bypassing is performed.
+> **No API Keys? Free Mode Fans Out Across All Eligible Public Sources:**
+> - **Domain queries** (e.g. `example.com`) automatically collect from **URLScan.io + HackerTarget + crt.sh + Cert Spotter** (plus your **SearXNG** instance if `--searxng-url` is set) and deduplicate every IP into `results/ips.txt`. Pass `--no-resolve-dns` to disable OS DNS resolution of CT hostnames.
+> - **Keyword queries** (e.g. `php`) query **URLScan.io** (plus **SearXNG** if configured) and print ready-to-use **Google Dork** suggestions for manual browser search (automated Google scraping and CAPTCHA bypassing are intentionally never performed).
+> - Generate Google Dorks anytime with `surface-ip-inventory queries --dorks php` or `surface-ip-inventory queries --dorks example.com`.
 
 > **Note on Censys:** Censys is transitioning legacy Search v2 (`CENSYS_API_ID`/`CENSYS_API_SECRET`) to Platform API v3 (`CENSYS_API_TOKEN` Bearer PAT). This tool supports both automatically and prefers Platform v3 if `CENSYS_API_TOKEN` is set.
 

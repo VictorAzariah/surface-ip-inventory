@@ -15,6 +15,7 @@ from surface_ip_inventory import __version__
 from surface_ip_inventory.banner import render_banner
 from surface_ip_inventory.config import DEFAULT_OUTPUT_TXT, AppConfig, redact_secrets
 from surface_ip_inventory.core.collector import run_collection
+from surface_ip_inventory.core.dorks import format_google_dorks, generate_google_dorks
 from surface_ip_inventory.core.exporter import format_terminal_summary
 from surface_ip_inventory.core.query_catalog import (
     catalogs_to_dict,
@@ -25,8 +26,10 @@ from surface_ip_inventory.core.query_catalog import (
 )
 from surface_ip_inventory.core.scope_filter import ScopeError, ScopeFilter
 from surface_ip_inventory.providers import (
+    FREE_DOMAIN_PROVIDERS,
     FREE_PROVIDERS,
     KEYED_PROVIDERS,
+    OPTIONAL_DORK_PROVIDERS,
     PROVIDER_ORDER,
     BaseProvider,
     build_providers,
@@ -99,6 +102,11 @@ def _add_credential_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Optional URLScan.io API key for higher limits (not required).",
     )
+    creds.add_argument(
+        "--searxng-url",
+        default=None,
+        help="Optional self-hosted SearXNG JSON API URL (e.g. http://localhost:8080) for dork queries.",
+    )
 
 
 def _apply_cli_credentials(config: AppConfig, args: argparse.Namespace) -> AppConfig:
@@ -113,6 +121,7 @@ def _apply_cli_credentials(config: AppConfig, args: argparse.Namespace) -> AppCo
         "censys_org_id": getattr(args, "censys_org_id", None),
         "zoomeye_api_key": getattr(args, "zoomeye_key", None),
         "urlscan_api_key": getattr(args, "urlscan_key", None),
+        "searxng_url": getattr(args, "searxng_url", None),
     }
     updates = {
         attr: value.strip()
@@ -188,6 +197,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--all",
         action="store_true",
         help="Show query catalogs for both Shodan and FOFA.",
+    )
+    queries.add_argument(
+        "--dorks",
+        metavar="QUERY",
+        help="Generate copy-pasteable Google Dork queries for a domain or keyword (no scraping).",
     )
     queries.add_argument(
         "--category",
@@ -266,6 +280,23 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument(
         "--hackertarget-query",
         help="Domain query for HackerTarget hostsearch (free, no API key required).",
+    )
+    collect.add_argument(
+        "--crtsh-query",
+        help="Domain query for crt.sh CT logs (free, no API key required).",
+    )
+    collect.add_argument(
+        "--certspotter-query",
+        help="Domain query for Cert Spotter CT logs (free, no API key required).",
+    )
+    collect.add_argument(
+        "--searxng-query",
+        help="Search/dork query for a user-configured SearXNG JSON API (--searxng-url).",
+    )
+    collect.add_argument(
+        "--no-resolve-dns",
+        action="store_true",
+        help="Disable OS DNS resolution for CT/SearXNG hostname-only sources.",
     )
     collect.add_argument(
         "--queries-file",
@@ -367,8 +398,14 @@ def _resolve_selected_providers(
     configured_keyed = [name for name in KEYED_PROVIDERS if all_providers[name].is_configured()]
     if configured_keyed:
         return configured_keyed
-    # No paid/keyed API credentials set: fall back to free no-key public providers.
-    return list(FREE_PROVIDERS)
+    # No paid/keyed API credentials set: fan out across all free no-key providers
+    # (plus SearXNG if SEARXNG_URL / --searxng-url is configured).
+    selected = list(FREE_PROVIDERS)
+    for opt_name in OPTIONAL_DORK_PROVIDERS:
+        opt_provider = all_providers.get(opt_name)
+        if opt_provider is not None and opt_provider.is_configured():
+            selected.append(opt_name)
+    return selected
 
 
 def _resolve_queries(
@@ -376,12 +413,14 @@ def _resolve_queries(
     selected: list[str],
     config: AppConfig,
 ) -> dict[str, str]:
-    is_free_all = bool(args.all and set(selected).issubset(set(FREE_PROVIDERS)))
+    free_set = set(FREE_PROVIDERS) | set(OPTIONAL_DORK_PROVIDERS)
+    is_free_all = bool(args.all and set(selected).issubset(free_set))
     if args.query and len(selected) > 1 and not is_free_all:
         raise ValueError(
             "--query can only be used with a single --provider. Use provider-specific flags "
             "(--shodan-query, --fofa-query, --censys-query, --zoomeye-query, --urlscan-query, "
-            "--hackertarget-query), --queries-file, or environment variables."
+            "--hackertarget-query, --crtsh-query, --certspotter-query, --searxng-query), "
+            "--queries-file, or environment variables."
         )
 
     queries: dict[str, str] = dict(config.default_queries)
@@ -394,6 +433,9 @@ def _resolve_queries(
         "zoomeye": args.zoomeye_query,
         "urlscan": args.urlscan_query,
         "hackertarget": args.hackertarget_query,
+        "crtsh": args.crtsh_query,
+        "certspotter": args.certspotter_query,
+        "searxng": args.searxng_query,
     }
     for name, value in flag_overrides.items():
         if value and value.strip():
@@ -407,7 +449,13 @@ def _resolve_queries(
             urlscan_q, dom = translate_query_for_urlscan(raw_q)
             queries.setdefault("urlscan", urlscan_q)
             if dom:
-                queries.setdefault("hackertarget", dom)
+                for dom_provider in FREE_DOMAIN_PROVIDERS:
+                    queries.setdefault(dom_provider, dom)
+                if "searxng" in selected:
+                    queries.setdefault("searxng", f"site:{dom}")
+            elif "searxng" in selected:
+                dorks = generate_google_dorks(raw_q)
+                queries.setdefault("searxng", dorks[0] if dorks else raw_q)
         else:
             queries[selected[0]] = raw_q
 
@@ -486,6 +534,17 @@ def _confirm_authorization(
 
 
 def _cmd_queries(args: argparse.Namespace) -> int:
+    if args.dorks:
+        dorks = generate_google_dorks(args.dorks)
+        if args.json:
+            print(json.dumps({"query": args.dorks, "google_dorks": dorks}, indent=2))
+        else:
+            if not args.no_banner:
+                print(render_banner())
+                print()
+            print(format_google_dorks(args.dorks))
+        return 0
+
     selected_names: list[str] = []
     if args.all or args.shodan:
         selected_names.append("shodan")
@@ -494,8 +553,8 @@ def _cmd_queries(args: argparse.Namespace) -> int:
 
     if not selected_names:
         print(
-            "Error: Specify --shodan, --fofa, or --all to list query syntax and examples "
-            "(e.g. `python main.py queries --shodan` or `python main.py queries --fofa`).",
+            "Error: Specify --shodan, --fofa, --all, or --dorks <QUERY> "
+            "(e.g. `surface-ip-inventory queries --shodan` or `queries --dorks php`).",
             file=sys.stderr,
         )
         return 2
@@ -583,7 +642,11 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
             print(f"Scope error: {exc}", file=sys.stderr)
             return 2
 
-    all_providers = build_providers(config)
+    all_providers = (
+        build_providers(config, resolve_dns=False)
+        if args.no_resolve_dns
+        else build_providers(config)
+    )
     try:
         selected_names = _resolve_selected_providers(args, all_providers)
         query_map = _resolve_queries(args, selected_names, config)
@@ -596,7 +659,57 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
 
     provider_jobs: list[tuple[BaseProvider, str]] = []
     seen_free_jobs: set[tuple[str, str]] = set()
+    used_free_fallback = False
+    dork_hint_query: str | None = None
     logger = logging.getLogger(__name__)
+
+    def _enqueue_free_fanout(raw_query: str, source_label: str) -> None:
+        nonlocal used_free_fallback, dork_hint_query
+        used_free_fallback = True
+        dork_hint_query = dork_hint_query or raw_query
+        urlscan_query, extracted_domain = translate_query_for_urlscan(raw_query)
+
+        urlscan_provider = all_providers.get("urlscan")
+        if urlscan_provider is not None and ("urlscan", urlscan_query) not in seen_free_jobs:
+            logger.warning(
+                "[%s] No API key configured. Falling back to free source URLScan.io "
+                "(translated query: %s).",
+                source_label,
+                urlscan_query,
+            )
+            seen_free_jobs.add(("urlscan", urlscan_query))
+            provider_jobs.append((urlscan_provider, urlscan_query))
+
+        if extracted_domain:
+            for dom_name in FREE_DOMAIN_PROVIDERS:
+                dom_provider = all_providers.get(dom_name)
+                if dom_provider is not None and (dom_name, extracted_domain) not in seen_free_jobs:
+                    logger.info(
+                        "[%s] Also collecting from free source %s for domain %s.",
+                        source_label,
+                        dom_provider.display_name,
+                        extracted_domain,
+                    )
+                    seen_free_jobs.add((dom_name, extracted_domain))
+                    provider_jobs.append((dom_provider, extracted_domain))
+        else:
+            logger.info(
+                "[%s] Domain-only free sources (hackertarget, crtsh, certspotter) skipped "
+                "for non-domain query %r.",
+                source_label,
+                raw_query,
+            )
+
+        searxng_provider = all_providers.get("searxng")
+        if searxng_provider is not None and searxng_provider.is_configured():
+            if extracted_domain:
+                dork_q = f"site:{extracted_domain}"
+            else:
+                generated_dorks = generate_google_dorks(raw_query)
+                dork_q = generated_dorks[0] if generated_dorks else raw_query
+            if ("searxng", dork_q) not in seen_free_jobs:
+                seen_free_jobs.add(("searxng", dork_q))
+                provider_jobs.append((searxng_provider, dork_q))
 
     for name in selected_names:
         if name not in query_map:
@@ -605,33 +718,12 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
         query = query_map[name]
         if provider.is_configured():
             provider_jobs.append((provider, query))
+            if name in FREE_PROVIDERS or name in OPTIONAL_DORK_PROVIDERS:
+                used_free_fallback = True
+                dork_hint_query = dork_hint_query or (args.query or query)
             continue
 
-        # No API key provided for a keyed provider: automatically fall back to free no-key APIs.
-        missing = ", ".join(provider.missing_credentials())
-        urlscan_query, extracted_domain = translate_query_for_urlscan(query)
-        logger.warning(
-            "[%s] No API key configured (%s). Falling back to free no-key source URLScan.io "
-            "(translated query: %s).",
-            name,
-            missing,
-            urlscan_query,
-        )
-        urlscan_provider = all_providers.get("urlscan")
-        if urlscan_provider is not None and ("urlscan", urlscan_query) not in seen_free_jobs:
-            seen_free_jobs.add(("urlscan", urlscan_query))
-            provider_jobs.append((urlscan_provider, urlscan_query))
-
-        if extracted_domain:
-            ht_provider = all_providers.get("hackertarget")
-            if ht_provider is not None and ("hackertarget", extracted_domain) not in seen_free_jobs:
-                logger.info(
-                    "[%s] Also querying free no-key source HackerTarget for domain %s.",
-                    name,
-                    extracted_domain,
-                )
-                seen_free_jobs.add(("hackertarget", extracted_domain))
-                provider_jobs.append((ht_provider, extracted_domain))
+        _enqueue_free_fanout(query, name)
 
     stop_event = threading.Event()
     is_main_thread = threading.current_thread() is threading.main_thread()
@@ -660,6 +752,11 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
             signal.signal(signal.SIGINT, previous_handler)
 
     print(format_terminal_summary(summary, include_banner=not args.no_banner))
+    if used_free_fallback and dork_hint_query:
+        dork_block = format_google_dorks(dork_hint_query)
+        if dork_block:
+            print()
+            print(dork_block)
 
     if summary.interrupted:
         return 130

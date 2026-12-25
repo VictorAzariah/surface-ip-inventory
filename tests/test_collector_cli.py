@@ -353,7 +353,7 @@ def test_cli_credential_flags_override_env_and_never_leak(
     out = capsys.readouterr().out
 
     assert code == 0
-    assert out.count("CONFIGURED") == 4
+    assert out.count("Status        : CONFIGURED") == 4
     assert "v3 Platform API" in out
     assert "key + email" in out
     for secret in (shodan_secret, fofa_secret, censys_token, zoomeye_secret):

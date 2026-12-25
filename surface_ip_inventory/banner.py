@@ -37,7 +37,7 @@ _ASCII_LINES = (
 
 _INVENTORY_LABEL = "    I N V E N T O R Y"
 _TAGLINE_TEXT = f"External Attack-Surface OSINT Collector  |  v{__version__}"
-_PROVIDERS_TEXT = "Shodan * FOFA * Censys * ZoomEye * URLScan * HackerTarget"
+_PROVIDERS_TEXT = "Shodan * FOFA * Censys * ZoomEye * URLScan * crt.sh * +Free"
 
 
 def _enable_windows_ansi() -> bool:
@@ -114,7 +114,7 @@ def render_banner(
         f"      {_BRIGHT_MAGENTA}[*]{_RESET} "
         f"{_DIM_CYAN}Shodan {_BRIGHT_YELLOW}*{_DIM_CYAN} FOFA {_BRIGHT_YELLOW}*{_DIM_CYAN} "
         f"Censys {_BRIGHT_YELLOW}*{_DIM_CYAN} ZoomEye {_BRIGHT_YELLOW}*{_DIM_CYAN} "
-        f"URLScan {_BRIGHT_YELLOW}*{_DIM_CYAN} HackerTarget{_RESET}"
+        f"URLScan {_BRIGHT_YELLOW}*{_DIM_CYAN} crt.sh {_BRIGHT_YELLOW}*{_DIM_CYAN} +Free{_RESET}"
     )
     rule = f"{_DIM_CYAN}{_RULE_PLAIN}{_RESET}"
 
