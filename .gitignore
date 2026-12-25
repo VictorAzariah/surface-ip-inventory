@@ -1,0 +1,38 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Private authorized scope files
+scope.json
+*.scope.json
+!scope.json.example
+
+# Local query files
+queries.json
+*.queries.json
+
+# Generated results and logs
+results/*
+!results/.gitkeep
+*.log
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

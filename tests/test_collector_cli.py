@@ -1,0 +1,182 @@
+"""End-to-end mocked tests for core.collector and main.py CLI."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+import main as cli
+from core.collector import run_collection
+from core.models import AssetRecord, FacetEntry, ProviderResult
+from core.scope_filter import ScopeFilter
+from providers.base import BaseProvider
+
+
+class _StubProvider(BaseProvider):
+    def __init__(self, name: str, result: ProviderResult | None = None, *, configured: bool = True, boom: bool = False):
+        from config import AppConfig
+
+        super().__init__(AppConfig())
+        self.name = name
+        self.display_name = name.title()
+        self.docs_url = "https://example.invalid"
+        self.required_env_vars = (f"{name.upper()}_KEY",)
+        self._result = result
+        self._configured = configured
+        self._boom = boom
+
+    def missing_credentials(self) -> list[str]:
+        return [] if self._configured else list(self.required_env_vars)
+
+    def search(self, query: str, max_results: int, *, stop_event=None) -> ProviderResult:
+        if self._boom:
+            raise RuntimeError("boom secret-token-value")
+        assert self._result is not None
+        return self._result
+
+
+def test_collector_isolates_provider_failures_and_exports(tmp_path: Path) -> None:
+    scope = ScopeFilter.from_dict({"cidrs": ["203.0.113.0/24"]})
+    out_txt = tmp_path / "results" / "ips.txt"
+
+    failing = _StubProvider("broken", boom=True)
+    unconfigured = _StubProvider("missing", configured=False)
+    working = _StubProvider(
+        "shodan",
+        result=ProviderResult(
+            provider="shodan",
+            display_name="Shodan",
+            query='http.html:"WordPress"',
+            total_results=2,
+            records=[
+                AssetRecord(ip="203.0.113.10", provider="shodan"),
+                AssetRecord(ip="192.0.2.99", provider="shodan"),
+            ],
+            facet_entries=[FacetEntry(ip="203.0.113.10", count=4)],
+        ),
+    )
+
+    summary = run_collection(
+        providers=[
+            (failing, "q1"),
+            (unconfigured, "q2"),
+            (working, 'http.html:"WordPress"'),
+        ],
+        scope=scope,
+        scope_path="scope.json",
+        max_results=10,
+        output_txt=out_txt,
+        secrets_to_redact=("secret-token-value",),
+    )
+
+    assert out_txt.read_text(encoding="utf-8") == "203.0.113.10\n"
+    assert summary.total_unique_ips == 1
+    assert summary.total_out_of_scope_unique_ips == 1
+    assert len(summary.errors) == 2
+
+    log_text = (tmp_path / "results" / "errors.log").read_text(encoding="utf-8")
+    assert "secret-token-value" not in log_text
+    assert "[REDACTED]" in log_text
+
+
+def test_cli_providers_command_does_not_leak_keys(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("SHODAN_API_KEY=do-not-print-this-key\n", encoding="utf-8")
+    monkeypatch.delenv("SHODAN_API_KEY", raising=False)
+    monkeypatch.delenv("FOFA_KEY", raising=False)
+    monkeypatch.delenv("CENSYS_API_ID", raising=False)
+    monkeypatch.delenv("CENSYS_API_SECRET", raising=False)
+    monkeypatch.delenv("CENSYS_API_TOKEN", raising=False)
+    monkeypatch.delenv("ZOOMEYE_API_KEY", raising=False)
+
+    code = cli.main(["--env-file", str(env_file), "providers"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Shodan (shodan)" in out
+    assert "CONFIGURED" in out
+    assert "NOT CONFIGURED" in out
+    assert "do-not-print-this-key" not in out
+
+
+def test_cli_collect_requires_authorization_in_non_interactive_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scope_file = tmp_path / "scope.json"
+    scope_file.write_text(json.dumps({"cidrs": ["203.0.113.0/24"]}), encoding="utf-8")
+    monkeypatch.setenv("SHODAN_API_KEY", "dummy-key")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+    code = cli.main(
+        [
+            "collect",
+            "--provider",
+            "shodan",
+            "--query",
+            'http.html:"WordPress"',
+            "--scope",
+            str(scope_file),
+            "--output",
+            str(tmp_path / "ips.txt"),
+        ]
+    )
+    err = capsys.readouterr().err
+
+    assert code == 2
+    assert "--authorized" in err
+    assert not (tmp_path / "ips.txt").exists()
+
+
+def test_cli_collect_end_to_end_with_mocked_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scope_file = tmp_path / "scope.json"
+    scope_file.write_text(json.dumps({"cidrs": ["203.0.113.0/24"]}), encoding="utf-8")
+    out_txt = tmp_path / "results" / "ips.txt"
+
+    stub = _StubProvider(
+        "shodan",
+        result=ProviderResult(
+            provider="shodan",
+            display_name="Shodan",
+            query='http.html:"WordPress"',
+            total_results=5,
+            records=[
+                AssetRecord(ip="203.0.113.20", provider="shodan"),
+                AssetRecord(ip="203.0.113.5", provider="shodan"),
+                AssetRecord(ip="198.51.100.1", provider="shodan"),
+            ],
+            facet_entries=[
+                FacetEntry(ip="203.0.113.20", count=9),
+                FacetEntry(ip="203.0.113.5", count=2),
+            ],
+        ),
+    )
+
+    monkeypatch.setattr(cli, "build_providers", lambda _cfg: {"shodan": stub})
+
+    code = cli.main(
+        [
+            "collect",
+            "--provider",
+            "shodan",
+            "--query",
+            'http.html:"WordPress"',
+            "--scope",
+            str(scope_file),
+            "--output",
+            str(out_txt),
+            "--authorized",
+        ]
+    )
+    stdout = capsys.readouterr().out
+
+    assert code == 0
+    assert out_txt.read_text(encoding="utf-8") == "203.0.113.5\n203.0.113.20\n"
+    assert "Top Matching IPs:" in stdout
+    assert "203.0.113.20             9" in stdout
+    assert "Out-of-Scope   : 1" in stdout

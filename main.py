@@ -1,0 +1,422 @@
+"""Command-line interface for surface-ip-inventory."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import signal
+import sys
+import threading
+from dataclasses import replace
+from pathlib import Path
+
+from config import DEFAULT_OUTPUT_TXT, AppConfig, redact_secrets
+from core.collector import run_collection
+from core.exporter import format_terminal_summary
+from core.scope_filter import ScopeError, ScopeFilter
+from providers import PROVIDER_ORDER, BaseProvider, build_providers
+
+
+def _configure_logging(verbose: bool) -> None:
+    level = logging.DEBUG if verbose else logging.INFO
+    logging.basicConfig(
+        level=level,
+        format="%(levelname)s: %(message)s",
+        stream=sys.stderr,
+    )
+    # Prevent HTTP clients from logging request URLs containing API keys (e.g. ?key=...).
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+def _positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Expected positive integer, got {value!r}") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError(f"Value must be >= 1, got {parsed}")
+    return parsed
+
+
+def _positive_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Expected positive number, got {value!r}") from exc
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError(f"Value must be > 0, got {parsed}")
+    return parsed
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="surface-ip-inventory",
+        description=(
+            "Authorized external attack-surface IP collection CLI using official "
+            "internet asset-search APIs (Shodan, FOFA, Censys, ZoomEye)."
+        ),
+    )
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        help="Optional path to a .env file containing API credentials.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # `providers` subcommand
+    subparsers.add_parser(
+        "providers",
+        help="List supported providers, credential configuration status, and docs links.",
+    )
+
+    # `collect` subcommand
+    collect = subparsers.add_parser(
+        "collect",
+        help="Collect, validate, deduplicate, and scope-filter IP addresses from official APIs.",
+    )
+    selection = collect.add_mutually_exclusive_group(required=True)
+    selection.add_argument(
+        "--provider",
+        choices=PROVIDER_ORDER,
+        help="Single provider to query.",
+    )
+    selection.add_argument(
+        "--providers",
+        help="Comma-separated list of providers to query (e.g. shodan,fofa).",
+    )
+    selection.add_argument(
+        "--all",
+        action="store_true",
+        help="Query all providers whose credentials are configured.",
+    )
+
+    collect.add_argument(
+        "--scope",
+        required=True,
+        help="Mandatory path to scope.json defining authorized CIDRs, ASNs, and domains.",
+    )
+    collect.add_argument(
+        "--query",
+        help="Search query when using a single --provider.",
+    )
+    collect.add_argument(
+        "--shodan-query",
+        help='Provider-specific Shodan query (e.g. http.html:"WordPress").',
+    )
+    collect.add_argument(
+        "--fofa-query",
+        help='Provider-specific FOFA query (e.g. body="WordPress").',
+    )
+    collect.add_argument(
+        "--censys-query",
+        help="Provider-specific Censys query.",
+    )
+    collect.add_argument(
+        "--zoomeye-query",
+        help="Provider-specific ZoomEye query.",
+    )
+    collect.add_argument(
+        "--queries-file",
+        help="Optional JSON file mapping provider names to provider-specific queries.",
+    )
+    collect.add_argument(
+        "--output",
+        default=str(DEFAULT_OUTPUT_TXT),
+        help="Path for the clean IP TXT output file (default: results/ips.txt).",
+    )
+    collect.add_argument(
+        "--max-results",
+        type=_positive_int,
+        default=None,
+        help="Maximum raw records to retrieve per provider (default: 100 or DEFAULT_MAX_RESULTS).",
+    )
+    collect.add_argument(
+        "--top",
+        type=_positive_int,
+        default=10,
+        help="Maximum IPs to display per provider in the terminal summary (default: 10).",
+    )
+    collect.add_argument(
+        "--timeout",
+        type=_positive_float,
+        default=None,
+        help="HTTP timeout per request in seconds (default: 20).",
+    )
+    collect.add_argument(
+        "--authorized",
+        action="store_true",
+        help=(
+            "Explicitly acknowledge that you own or have written authorization to assess "
+            "all targets in --scope (required in non-interactive shells)."
+        ),
+    )
+    collect.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Enable verbose debug logging (API credentials remain redacted).",
+    )
+
+    return parser
+
+
+def _load_queries_file(path: str | None) -> dict[str, str]:
+    if not path:
+        return {}
+    file_path = Path(path)
+    if not file_path.is_file():
+        raise ValueError(f"Queries file not found: {file_path}")
+    try:
+        data = json.loads(file_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Failed to read queries file {file_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Queries file must contain a JSON object mapping provider names to query strings.")
+
+    result: dict[str, str] = {}
+    for key, value in data.items():
+        name = str(key).strip().lower()
+        if name not in PROVIDER_ORDER:
+            raise ValueError(f"Unknown provider {key!r} in queries file.")
+        if isinstance(value, str) and value.strip():
+            result[name] = value.strip()
+    return result
+
+
+def _resolve_selected_providers(
+    args: argparse.Namespace,
+    all_providers: dict[str, BaseProvider],
+) -> list[str]:
+    if args.provider:
+        return [args.provider]
+    if args.providers:
+        selected: list[str] = []
+        for raw in args.providers.split(","):
+            name = raw.strip().lower()
+            if not name:
+                continue
+            if name not in all_providers:
+                raise ValueError(
+                    f"Unknown provider {raw!r}. Supported: {', '.join(PROVIDER_ORDER)}"
+                )
+            if name not in selected:
+                selected.append(name)
+        if not selected:
+            raise ValueError("At least one valid provider must be specified with --providers.")
+        return selected
+
+    configured = [name for name in PROVIDER_ORDER if all_providers[name].is_configured()]
+    if not configured:
+        raise ValueError(
+            "No providers are configured. Set API credentials in .env or environment variables "
+            "(run `python main.py providers` for details)."
+        )
+    return configured
+
+
+def _resolve_queries(
+    args: argparse.Namespace,
+    selected: list[str],
+    config: AppConfig,
+) -> dict[str, str]:
+    if args.query and len(selected) > 1:
+        raise ValueError(
+            "--query can only be used with a single --provider. Use provider-specific flags "
+            "(--shodan-query, --fofa-query, --censys-query, --zoomeye-query), --queries-file, "
+            "or environment variables (SHODAN_QUERY, FOFA_QUERY, ...)."
+        )
+
+    queries: dict[str, str] = dict(config.default_queries)
+    queries.update(_load_queries_file(args.queries_file))
+
+    flag_overrides = {
+        "shodan": args.shodan_query,
+        "fofa": args.fofa_query,
+        "censys": args.censys_query,
+        "zoomeye": args.zoomeye_query,
+    }
+    for name, value in flag_overrides.items():
+        if value and value.strip():
+            queries[name] = value.strip()
+
+    if args.query:
+        if not args.query.strip():
+            raise ValueError("--query must not be empty.")
+        queries[selected[0]] = args.query.strip()
+
+    resolved: dict[str, str] = {}
+    missing_queries: list[str] = []
+    for name in selected:
+        q = queries.get(name, "").strip()
+        if q:
+            resolved[name] = q
+        else:
+            missing_queries.append(name)
+
+    if missing_queries and not args.all:
+        raise ValueError(
+            f"Missing search query for provider(s): {', '.join(missing_queries)}. "
+            "Supply --query (single provider), --<provider>-query, --queries-file, "
+            "or set <PROVIDER>_QUERY in your .env file."
+        )
+    if args.all and not resolved:
+        raise ValueError(
+            "No queries configured for any configured provider. Supply --shodan-query / "
+            "--fofa-query / --censys-query / --zoomeye-query, --queries-file, or "
+            "SHODAN_QUERY / FOFA_QUERY / CENSYS_QUERY / ZOOMEYE_QUERY in .env."
+        )
+    if missing_queries and args.all:
+        logging.getLogger(__name__).info(
+            "Skipping configured provider(s) with no query supplied: %s",
+            ", ".join(missing_queries),
+        )
+
+    return resolved
+
+
+def _confirm_authorization(scope: ScopeFilter, scope_path: str, authorized_flag: bool) -> bool:
+    if authorized_flag:
+        return True
+
+    print("Authorization Notice", file=sys.stderr)
+    print(f"Loaded scope from: {scope_path}", file=sys.stderr)
+    print(scope.format_summary(), file=sys.stderr)
+    print(
+        "This tool must ONLY be used against infrastructure you own or have explicit "
+        "written permission to assess.",
+        file=sys.stderr,
+    )
+
+    if not sys.stdin.isatty():
+        print(
+            "Error: Non-interactive session detected. Pass --authorized to explicitly confirm "
+            "authorization for the scope above.",
+            file=sys.stderr,
+        )
+        return False
+
+    try:
+        answer = input("Type 'YES' to confirm you are authorized to assess this scope: ")
+    except (EOFError, KeyboardInterrupt):
+        print("\nAuthorization not confirmed. Aborting.", file=sys.stderr)
+        return False
+
+    if answer.strip() != "YES":
+        print("Authorization not confirmed. Aborting.", file=sys.stderr)
+        return False
+    return True
+
+
+def _cmd_providers(config: AppConfig) -> int:
+    providers = build_providers(config)
+    print("=" * 72)
+    print("Supported OSINT Asset-Search Providers")
+    print("=" * 72)
+    for name in PROVIDER_ORDER:
+        provider = providers[name]
+        status = "CONFIGURED" if provider.is_configured() else "NOT CONFIGURED"
+        required = ", ".join(provider.required_env_vars)
+        optional = ", ".join(provider.optional_env_vars)
+        default_query = "set" if name in config.default_queries else "not set"
+        facets = "yes" if provider.supports_facet_counts else "no"
+        print(f"\n{provider.display_name} ({provider.name})")
+        print(f"  Status        : {status} ({provider.auth_mode_label()})")
+        print(f"  Required Env  : {required}")
+        if optional:
+            print(f"  Optional Env  : {optional}")
+        print(f"  Facet Counts  : {facets}")
+        print(f"  Default Query : {default_query}")
+        print(f"  API Docs      : {provider.docs_url}")
+    print("\n" + "=" * 72)
+    return 0
+
+
+def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
+    _configure_logging(args.verbose)
+
+    if args.timeout is not None:
+        config = replace(config, request_timeout=args.timeout)
+
+    max_results = args.max_results if args.max_results is not None else config.default_max_results
+
+    try:
+        scope = ScopeFilter.from_file(args.scope)
+    except ScopeError as exc:
+        print(f"Scope error: {exc}", file=sys.stderr)
+        return 2
+
+    all_providers = build_providers(config)
+    try:
+        selected_names = _resolve_selected_providers(args, all_providers)
+        query_map = _resolve_queries(args, selected_names, config)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    if not _confirm_authorization(scope, args.scope, args.authorized):
+        return 2
+
+    provider_jobs = [
+        (all_providers[name], query_map[name])
+        for name in selected_names
+        if name in query_map
+    ]
+
+    stop_event = threading.Event()
+    is_main_thread = threading.current_thread() is threading.main_thread()
+    previous_handler = signal.getsignal(signal.SIGINT) if is_main_thread else None
+
+    def _handle_sigint(signum, frame):  # noqa: ARG001
+        stop_event.set()
+        raise KeyboardInterrupt
+
+    if is_main_thread:
+        signal.signal(signal.SIGINT, _handle_sigint)
+    try:
+        summary = run_collection(
+            providers=provider_jobs,
+            scope=scope,
+            scope_path=args.scope,
+            max_results=max_results,
+            output_txt=args.output,
+            secrets_to_redact=config.secret_values(),
+            top_n=args.top,
+            stop_event=stop_event,
+        )
+    finally:
+        if is_main_thread and previous_handler is not None:
+            signal.signal(signal.SIGINT, previous_handler)
+
+    print(format_terminal_summary(summary))
+
+    if summary.interrupted:
+        return 130
+    if summary.provider_stats and all(stat.status == "failed" for stat in summary.provider_stats):
+        return 1
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    config = AppConfig.from_env(env_file=args.env_file)
+
+    try:
+        if args.command == "providers":
+            return _cmd_providers(config)
+        if args.command == "collect":
+            return _cmd_collect(args, config)
+    except KeyboardInterrupt:
+        print("\nInterrupted by user (Ctrl+C).", file=sys.stderr)
+        return 130
+    except Exception as exc:
+        safe = redact_secrets(str(exc), config.secret_values())
+        print(f"Fatal error: {safe}", file=sys.stderr)
+        return 1
+
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
