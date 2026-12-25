@@ -24,7 +24,14 @@ from surface_ip_inventory.core.query_catalog import (
     list_categories,
 )
 from surface_ip_inventory.core.scope_filter import ScopeError, ScopeFilter
-from surface_ip_inventory.providers import PROVIDER_ORDER, BaseProvider, build_providers
+from surface_ip_inventory.providers import (
+    FREE_PROVIDERS,
+    KEYED_PROVIDERS,
+    PROVIDER_ORDER,
+    BaseProvider,
+    build_providers,
+)
+from surface_ip_inventory.providers.urlscan import translate_query_for_urlscan
 from surface_ip_inventory.updater import perform_update
 
 
@@ -87,6 +94,11 @@ def _add_credential_args(parser: argparse.ArgumentParser) -> None:
         help="Censys Platform API v3 organization ID (CENSYS_ORG_ID, optional).",
     )
     creds.add_argument("--zoomeye-key", default=None, help="ZoomEye API key (ZOOMEYE_API_KEY).")
+    creds.add_argument(
+        "--urlscan-key",
+        default=None,
+        help="Optional URLScan.io API key for higher limits (not required).",
+    )
 
 
 def _apply_cli_credentials(config: AppConfig, args: argparse.Namespace) -> AppConfig:
@@ -100,6 +112,7 @@ def _apply_cli_credentials(config: AppConfig, args: argparse.Namespace) -> AppCo
         "censys_api_token": getattr(args, "censys_token", None),
         "censys_org_id": getattr(args, "censys_org_id", None),
         "zoomeye_api_key": getattr(args, "zoomeye_key", None),
+        "urlscan_api_key": getattr(args, "urlscan_key", None),
     }
     updates = {
         attr: value.strip()
@@ -247,6 +260,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Provider-specific ZoomEye query.",
     )
     collect.add_argument(
+        "--urlscan-query",
+        help="Provider-specific URLScan.io query (free, no API key required).",
+    )
+    collect.add_argument(
+        "--hackertarget-query",
+        help="Domain query for HackerTarget hostsearch (free, no API key required).",
+    )
+    collect.add_argument(
         "--queries-file",
         help="Optional JSON file mapping provider names to provider-specific queries.",
     )
@@ -343,13 +364,11 @@ def _resolve_selected_providers(
             raise ValueError("At least one valid provider must be specified with --providers.")
         return selected
 
-    configured = [name for name in PROVIDER_ORDER if all_providers[name].is_configured()]
-    if not configured:
-        raise ValueError(
-            "No providers are configured. Set API credentials in .env or environment variables "
-            "(run `python main.py providers` for details)."
-        )
-    return configured
+    configured_keyed = [name for name in KEYED_PROVIDERS if all_providers[name].is_configured()]
+    if configured_keyed:
+        return configured_keyed
+    # No paid/keyed API credentials set: fall back to free no-key public providers.
+    return list(FREE_PROVIDERS)
 
 
 def _resolve_queries(
@@ -357,11 +376,12 @@ def _resolve_queries(
     selected: list[str],
     config: AppConfig,
 ) -> dict[str, str]:
-    if args.query and len(selected) > 1:
+    is_free_all = bool(args.all and set(selected).issubset(set(FREE_PROVIDERS)))
+    if args.query and len(selected) > 1 and not is_free_all:
         raise ValueError(
             "--query can only be used with a single --provider. Use provider-specific flags "
-            "(--shodan-query, --fofa-query, --censys-query, --zoomeye-query), --queries-file, "
-            "or environment variables (SHODAN_QUERY, FOFA_QUERY, ...)."
+            "(--shodan-query, --fofa-query, --censys-query, --zoomeye-query, --urlscan-query, "
+            "--hackertarget-query), --queries-file, or environment variables."
         )
 
     queries: dict[str, str] = dict(config.default_queries)
@@ -372,6 +392,8 @@ def _resolve_queries(
         "fofa": args.fofa_query,
         "censys": args.censys_query,
         "zoomeye": args.zoomeye_query,
+        "urlscan": args.urlscan_query,
+        "hackertarget": args.hackertarget_query,
     }
     for name, value in flag_overrides.items():
         if value and value.strip():
@@ -380,7 +402,14 @@ def _resolve_queries(
     if args.query:
         if not args.query.strip():
             raise ValueError("--query must not be empty.")
-        queries[selected[0]] = args.query.strip()
+        raw_q = args.query.strip()
+        if is_free_all:
+            urlscan_q, dom = translate_query_for_urlscan(raw_q)
+            queries.setdefault("urlscan", urlscan_q)
+            if dom:
+                queries.setdefault("hackertarget", dom)
+        else:
+            queries[selected[0]] = raw_q
 
     resolved: dict[str, str] = {}
     missing_queries: list[str] = []
@@ -518,8 +547,11 @@ def _cmd_providers(config: AppConfig, *, show_banner: bool = True) -> int:
     print("=" * 72)
     for name in PROVIDER_ORDER:
         provider = providers[name]
-        status = "CONFIGURED" if provider.is_configured() else "NOT CONFIGURED"
-        required = ", ".join(provider.required_env_vars)
+        if provider.is_free_no_key:
+            status = "FREE (NO KEY REQUIRED)"
+        else:
+            status = "CONFIGURED" if provider.is_configured() else "NOT CONFIGURED"
+        required = ", ".join(provider.required_env_vars) or "none"
         optional = ", ".join(provider.optional_env_vars)
         default_query = "set" if name in config.default_queries else "not set"
         facets = "yes" if provider.supports_facet_counts else "no"
@@ -562,11 +594,44 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
     if not _confirm_authorization(scope, args.scope, args.authorized):
         return 2
 
-    provider_jobs = [
-        (all_providers[name], query_map[name])
-        for name in selected_names
-        if name in query_map
-    ]
+    provider_jobs: list[tuple[BaseProvider, str]] = []
+    seen_free_jobs: set[tuple[str, str]] = set()
+    logger = logging.getLogger(__name__)
+
+    for name in selected_names:
+        if name not in query_map:
+            continue
+        provider = all_providers[name]
+        query = query_map[name]
+        if provider.is_configured():
+            provider_jobs.append((provider, query))
+            continue
+
+        # No API key provided for a keyed provider: automatically fall back to free no-key APIs.
+        missing = ", ".join(provider.missing_credentials())
+        urlscan_query, extracted_domain = translate_query_for_urlscan(query)
+        logger.warning(
+            "[%s] No API key configured (%s). Falling back to free no-key source URLScan.io "
+            "(translated query: %s).",
+            name,
+            missing,
+            urlscan_query,
+        )
+        urlscan_provider = all_providers.get("urlscan")
+        if urlscan_provider is not None and ("urlscan", urlscan_query) not in seen_free_jobs:
+            seen_free_jobs.add(("urlscan", urlscan_query))
+            provider_jobs.append((urlscan_provider, urlscan_query))
+
+        if extracted_domain:
+            ht_provider = all_providers.get("hackertarget")
+            if ht_provider is not None and ("hackertarget", extracted_domain) not in seen_free_jobs:
+                logger.info(
+                    "[%s] Also querying free no-key source HackerTarget for domain %s.",
+                    name,
+                    extracted_domain,
+                )
+                seen_free_jobs.add(("hackertarget", extracted_domain))
+                provider_jobs.append((ht_provider, extracted_domain))
 
     stop_event = threading.Event()
     is_main_thread = threading.current_thread() is threading.main_thread()

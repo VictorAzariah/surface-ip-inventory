@@ -18,10 +18,11 @@ Inspired by Shodan's Facet Analysis view (`ip` facet counts ranked alongside tot
      ___) | |_| | |  |  _| (_| | (_|  __/  | ||  __/
     |____/ \__,_|_|  |_|  \__,_|\___\___| |___|_|    I N V E N T O R Y
 
-      External Attack-Surface OSINT Collector  |  v1.4.0
-      Shodan  *  FOFA  *  Censys  *  ZoomEye
+      [>] External Attack-Surface OSINT Collector  |  v1.5.0
+      [*] Shodan * FOFA * Censys * ZoomEye * URLScan * HackerTarget
   ====================================================================
 ```
+*(In interactive terminals, the banner renders with a cyan -> blue -> magenta ANSI gradient and neon accents; respects `NO_COLOR`, non-TTY pipes, and `--no-banner`.)*
 
 > **Authorization Notice:** Always ensure your queries and usage comply with your authorization and each provider's Terms of Service. `--scope scope.json` is **optional** — pass it whenever you want to filter results down to specific CIDRs, ASNs, or domains. Explicit confirmation (`YES` interactively or `--authorized` in non-interactive shells) is still required before running `collect`.
 
@@ -97,6 +98,10 @@ It performs **no active scanning, no exploitation, no vulnerability probing, no 
 | **FOFA** | `fofa` | `FOFA_KEY` (`FOFA_EMAIL` optional) | `GET /api/v1/search/all` | No (`N/A`) |
 | **Censys** | `censys` | `CENSYS_API_ID` + `CENSYS_API_SECRET` (legacy v2) **or** `CENSYS_API_TOKEN` (+ optional `CENSYS_ORG_ID`, Platform v3) | `GET /api/v2/hosts/search` or `POST /v3/global/search/query` | No (`N/A`) |
 | **ZoomEye** | `zoomeye` | `ZOOMEYE_API_KEY` | `POST /v2/search` | No (`N/A`) |
+| **URLScan.io (Free)** | `urlscan` | None required (`URLSCAN_API_KEY` optional) | `GET /api/v1/search/` | No (`N/A`) |
+| **HackerTarget (Free)** | `hackertarget` | None required | `GET /hostsearch/?q=<domain>` | No (`N/A`) |
+
+> **No API Keys? Free Mode Works Out of the Box:** When no API keys are configured (via `.env`, env vars, or `--*-key` flags), `collect` automatically falls back to official free unauthenticated public APIs — **URLScan.io** (up to 100 anonymous results/query) and, for domain queries, **HackerTarget Host Search** (up to 50 hosts/query, ~20 req/day). Shodan/FOFA-style queries are translated automatically where possible. No scraping or auth bypassing is performed.
 
 > **Note on Censys:** Censys is transitioning legacy Search v2 (`CENSYS_API_ID`/`CENSYS_API_SECRET`) to Platform API v3 (`CENSYS_API_TOKEN` Bearer PAT). This tool supports both automatically and prefers Platform v3 if `CENSYS_API_TOKEN` is set.
 
@@ -264,6 +269,11 @@ You can also pass credentials directly via flags on `collect` and `providers` (C
 ```bash
 surface-ip-inventory collect --provider shodan --shodan-key YOUR_KEY --query 'http.html:"WordPress"'
 surface-ip-inventory collect --provider fofa --fofa-key YOUR_KEY --query 'body="WordPress"'
+
+# Free mode (no API keys required — uses URLScan.io + HackerTarget):
+surface-ip-inventory collect --provider urlscan --query 'page.domain:example.com'
+surface-ip-inventory collect --provider hackertarget --query example.com
+surface-ip-inventory collect --all --query example.com
 ```
 
 > **Security:** `.env` and `scope.json` are excluded in `.gitignore`. On shared systems, prefer `.env` or environment variables over CLI flags, since command-line arguments can appear in shell history or process listings. Keys passed via CLI flags are still automatically redacted from logs and `errors.log`.

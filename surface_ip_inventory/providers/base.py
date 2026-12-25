@@ -37,6 +37,7 @@ class BaseProvider(ABC):
     required_env_vars: tuple[str, ...] = ()
     optional_env_vars: tuple[str, ...] = ()
     supports_facet_counts: bool = False
+    is_free_no_key: bool = False
     page_delay_seconds: float = 0.5
 
     def __init__(

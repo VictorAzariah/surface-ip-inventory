@@ -21,6 +21,8 @@ PROVIDER_QUERY_ENV_VARS: dict[str, str] = {
     "fofa": "FOFA_QUERY",
     "censys": "CENSYS_QUERY",
     "zoomeye": "ZOOMEYE_QUERY",
+    "urlscan": "URLSCAN_QUERY",
+    "hackertarget": "HACKERTARGET_QUERY",
 }
 
 _SENSITIVE_PARAM_RE = re.compile(
@@ -73,6 +75,7 @@ class AppConfig:
     censys_api_token: str | None = None
     censys_org_id: str | None = None
     zoomeye_api_key: str | None = None
+    urlscan_api_key: str | None = None
     default_queries: dict[str, str] = field(default_factory=dict)
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT
     max_retries: int = DEFAULT_MAX_RETRIES
@@ -99,6 +102,7 @@ class AppConfig:
             censys_api_token=_clean_env("CENSYS_API_TOKEN"),
             censys_org_id=_clean_env("CENSYS_ORG_ID"),
             zoomeye_api_key=_clean_env("ZOOMEYE_API_KEY"),
+            urlscan_api_key=_clean_env("URLSCAN_API_KEY"),
             default_queries=queries,
             request_timeout=_parse_float("REQUEST_TIMEOUT", DEFAULT_REQUEST_TIMEOUT, 1.0),
             max_retries=_parse_int("MAX_RETRIES", DEFAULT_MAX_RETRIES, 0),
@@ -114,6 +118,7 @@ class AppConfig:
             self.censys_api_secret,
             self.censys_api_token,
             self.zoomeye_api_key,
+            self.urlscan_api_key,
         )
         return tuple(value for value in candidates if value)
 
