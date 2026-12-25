@@ -6,8 +6,8 @@ import csv
 import json
 from pathlib import Path
 
-from core.exporter import export_results, format_terminal_summary
-from core.models import CollectionSummary, ConsolidatedIP, ProviderStats
+from surface_ip_inventory.core.exporter import export_results, format_terminal_summary
+from surface_ip_inventory.core.models import CollectionSummary, ConsolidatedIP, ProviderStats
 
 
 def _sample_summary(tmp_path: Path) -> CollectionSummary:

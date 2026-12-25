@@ -6,10 +6,10 @@ import math
 import threading
 from typing import Any
 
-from core.ip_validator import validate_ip
-from core.models import AssetRecord, FacetEntry, ProviderResult
-from core.scope_filter import normalize_asn, normalize_domain
-from providers.base import BaseProvider, ProviderAPIError
+from surface_ip_inventory.core.ip_validator import validate_ip
+from surface_ip_inventory.core.models import AssetRecord, FacetEntry, ProviderResult
+from surface_ip_inventory.core.scope_filter import normalize_asn, normalize_domain
+from surface_ip_inventory.providers.base import BaseProvider, ProviderAPIError
 
 SHODAN_COUNT_URL = "https://api.shodan.io/shodan/host/count"
 SHODAN_SEARCH_URL = "https://api.shodan.io/shodan/host/search"

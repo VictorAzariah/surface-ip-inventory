@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from config import AppConfig
-from providers.base import BaseProvider
-from providers.censys import CensysProvider
-from providers.fofa import FofaProvider
-from providers.shodan import ShodanProvider
-from providers.zoomeye import ZoomEyeProvider
+from surface_ip_inventory.config import AppConfig
+from surface_ip_inventory.providers.base import BaseProvider
+from surface_ip_inventory.providers.censys import CensysProvider
+from surface_ip_inventory.providers.fofa import FofaProvider
+from surface_ip_inventory.providers.shodan import ShodanProvider
+from surface_ip_inventory.providers.zoomeye import ZoomEyeProvider
 
 PROVIDER_ORDER: tuple[str, ...] = ("shodan", "fofa", "censys", "zoomeye")
 

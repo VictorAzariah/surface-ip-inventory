@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.ip_validator import (
+from surface_ip_inventory.core.ip_validator import (
     extract_hostname,
     extract_ip_from_host,
     ip_sort_key,

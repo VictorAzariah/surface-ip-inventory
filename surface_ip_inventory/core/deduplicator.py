@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from core.ip_validator import ip_sort_key, ip_version, validate_ip
-from core.models import ConsolidatedIP, ProviderResult, ProviderStats
-from core.scope_filter import ScopeFilter, normalize_asn, normalize_domain
+from surface_ip_inventory.core.ip_validator import ip_sort_key, ip_version, validate_ip
+from surface_ip_inventory.core.models import ConsolidatedIP, ProviderResult, ProviderStats
+from surface_ip_inventory.core.scope_filter import ScopeFilter, normalize_asn, normalize_domain
 
 
 @dataclass

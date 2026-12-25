@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from core.ip_validator import is_valid_ip, parse_ip
-from core.models import AssetRecord
+from surface_ip_inventory.core.ip_validator import is_valid_ip, parse_ip
+from surface_ip_inventory.core.models import AssetRecord
 
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 

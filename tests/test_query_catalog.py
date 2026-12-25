@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-import main as cli
-from core.query_catalog import (
+from surface_ip_inventory import cli
+from surface_ip_inventory.core.query_catalog import (
     catalogs_to_dict,
     filter_catalog,
     format_query_catalog,

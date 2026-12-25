@@ -9,17 +9,17 @@ git clone https://github.com/VictorAzariah/surface-ip-inventory.git
 cd surface-ip-inventory
 python3 -m venv .venv
 source .venv/bin/activate  # Windows: .\.venv\Scripts\Activate.ps1
-pip install -r requirements-dev.txt
+pip install -e ".[dev]"
 pytest -v
 ```
 
 ## Adding a New Provider Adapter
 
-1. Create a module under `providers/<name>.py` subclassing `BaseProvider` from `providers/base.py`.
+1. Create a module under `surface_ip_inventory/providers/<name>.py` subclassing `BaseProvider` from `surface_ip_inventory/providers/base.py`.
 2. Use only **official documented APIs** and standard authentication via environment variables (no HTML scraping or browser cookies).
 3. Handle pagination, timeouts, rate limits, malformed responses, and secret redaction via `BaseProvider._request_json`.
 4. Do not fabricate per-IP facet counts when an API does not provide them.
-5. Register the adapter in `providers/__init__.py`, add env placeholders to `.env.example`, and document it in `README.md`.
+5. Register the adapter in `surface_ip_inventory/providers/__init__.py`, add env placeholders to `.env.example`, and document it in `README.md`.
 6. Add mocked HTTP unit tests (`httpx.MockTransport`) under `tests/` — **never make real API calls in tests**.
 
 ## Security & Scope Rules

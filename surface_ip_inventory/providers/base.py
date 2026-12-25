@@ -12,8 +12,9 @@ from typing import Any
 
 import httpx
 
-from config import AppConfig, redact_secrets
-from core.models import ProviderResult
+from surface_ip_inventory import __version__
+from surface_ip_inventory.config import AppConfig, redact_secrets
+from surface_ip_inventory.core.models import ProviderResult
 
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 MAX_RETRY_AFTER_SECONDS = 60.0
@@ -79,7 +80,7 @@ class BaseProvider(ABC):
         if self._injected_client is not None:
             return self._injected_client, False
         timeout = httpx.Timeout(self.config.request_timeout, connect=min(10.0, self.config.request_timeout))
-        headers = {"User-Agent": "surface-ip-inventory/1.0 (authorized-osint-inventory)"}
+        headers = {"User-Agent": f"surface-ip-inventory/{__version__} (authorized-osint-inventory)"}
         return httpx.Client(timeout=timeout, headers=headers, follow_redirects=False), True
 
     def _wait(self, seconds: float, stop_event: threading.Event | None = None) -> bool:

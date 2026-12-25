@@ -7,12 +7,12 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from config import redact_secrets
-from core.deduplicator import deduplicate_and_filter
-from core.exporter import export_results
-from core.models import CollectionSummary, ProviderResult
-from core.scope_filter import ScopeFilter
-from providers.base import BaseProvider
+from surface_ip_inventory.config import redact_secrets
+from surface_ip_inventory.core.deduplicator import deduplicate_and_filter
+from surface_ip_inventory.core.exporter import export_results
+from surface_ip_inventory.core.models import CollectionSummary, ProviderResult
+from surface_ip_inventory.core.scope_filter import ScopeFilter
+from surface_ip_inventory.providers.base import BaseProvider
 
 logger = logging.getLogger(__name__)
 

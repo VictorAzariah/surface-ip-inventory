@@ -27,14 +27,17 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
-      - name: Install dependencies
-        run: python -m pip install -r requirements-dev.txt
+      - name: Install package and dev dependencies
+        run: python -m pip install -e ".[dev]"
 
       - name: Run unit tests
         run: pytest -v
 
-      - name: Smoke-check CLI commands
+      - name: Smoke-check CLI entry points
         run: |
+          surface-ip-inventory --version
+          surface-ip-inventory providers
+          surface-ip-inventory queries --shodan --list-categories
+          surface-ip-inventory queries --fofa --list-categories
+          python -m surface_ip_inventory --version
           python main.py providers
-          python main.py queries --shodan --list-categories
-          python main.py queries --fofa --list-categories

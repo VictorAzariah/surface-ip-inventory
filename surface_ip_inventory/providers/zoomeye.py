@@ -7,10 +7,10 @@ import math
 import threading
 from typing import Any
 
-from core.ip_validator import extract_hostname, validate_ip
-from core.models import AssetRecord, ProviderResult
-from core.scope_filter import normalize_asn, normalize_domain
-from providers.base import BaseProvider, ProviderAPIError
+from surface_ip_inventory.core.ip_validator import extract_hostname, validate_ip
+from surface_ip_inventory.core.models import AssetRecord, ProviderResult
+from surface_ip_inventory.core.scope_filter import normalize_asn, normalize_domain
+from surface_ip_inventory.providers.base import BaseProvider, ProviderAPIError
 
 ZOOMEYE_SEARCH_URL = "https://api.zoomeye.ai/v2/search"
 ZOOMEYE_FIELDS = "ip,port,asn,org,hostname,domain,url,update_time"

@@ -7,10 +7,10 @@ import math
 import threading
 from typing import Any
 
-from core.ip_validator import extract_hostname, extract_ip_from_host, validate_ip
-from core.models import AssetRecord, ProviderResult
-from core.scope_filter import normalize_asn, normalize_domain
-from providers.base import BaseProvider, ProviderAPIError
+from surface_ip_inventory.core.ip_validator import extract_hostname, extract_ip_from_host, validate_ip
+from surface_ip_inventory.core.models import AssetRecord, ProviderResult
+from surface_ip_inventory.core.scope_filter import normalize_asn, normalize_domain
+from surface_ip_inventory.providers.base import BaseProvider, ProviderAPIError
 
 FOFA_SEARCH_URL = "https://fofa.info/api/v1/search/all"
 FOFA_FIELDS = ("ip", "host", "domain", "port", "asn", "org", "protocol", "title")

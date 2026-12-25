@@ -7,17 +7,16 @@ from pathlib import Path
 
 import pytest
 
-import main as cli
-from core.collector import run_collection
-from core.models import AssetRecord, FacetEntry, ProviderResult
-from core.scope_filter import ScopeFilter
-from providers.base import BaseProvider
+from surface_ip_inventory import cli
+from surface_ip_inventory.config import AppConfig
+from surface_ip_inventory.core.collector import run_collection
+from surface_ip_inventory.core.models import AssetRecord, FacetEntry, ProviderResult
+from surface_ip_inventory.core.scope_filter import ScopeFilter
+from surface_ip_inventory.providers.base import BaseProvider
 
 
 class _StubProvider(BaseProvider):
     def __init__(self, name: str, result: ProviderResult | None = None, *, configured: bool = True, boom: bool = False):
-        from config import AppConfig
-
         super().__init__(AppConfig())
         self.name = name
         self.display_name = name.title()

@@ -9,8 +9,8 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
-from core.ip_validator import sort_ips, validate_ip
-from core.models import CollectionSummary
+from surface_ip_inventory.core.ip_validator import sort_ips, validate_ip
+from surface_ip_inventory.core.models import CollectionSummary
 
 SEPARATOR = "=" * 40
 

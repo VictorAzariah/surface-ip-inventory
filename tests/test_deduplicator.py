@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from core.deduplicator import deduplicate_and_filter
-from core.models import AssetRecord, FacetEntry, ProviderResult
-from core.scope_filter import ScopeFilter
+from surface_ip_inventory.core.deduplicator import deduplicate_and_filter
+from surface_ip_inventory.core.models import AssetRecord, FacetEntry, ProviderResult
+from surface_ip_inventory.core.scope_filter import ScopeFilter
 
 
 def test_deduplicate_counts_and_no_fabricated_facet_counts() -> None:

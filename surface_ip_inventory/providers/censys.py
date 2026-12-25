@@ -5,10 +5,10 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from core.ip_validator import validate_ip
-from core.models import AssetRecord, ProviderResult
-from core.scope_filter import normalize_asn, normalize_domain
-from providers.base import BaseProvider, ProviderAPIError
+from surface_ip_inventory.core.ip_validator import validate_ip
+from surface_ip_inventory.core.models import AssetRecord, ProviderResult
+from surface_ip_inventory.core.scope_filter import normalize_asn, normalize_domain
+from surface_ip_inventory.providers.base import BaseProvider, ProviderAPIError
 
 CENSYS_V2_SEARCH_URL = "https://search.censys.io/api/v2/hosts/search"
 CENSYS_V3_SEARCH_URL = "https://api.platform.censys.io/v3/global/search/query"

@@ -50,7 +50,7 @@ python main.py collect --provider shodan --query 'http.html:"WordPress"' --scope
 
 Security teams and defenders often need a consolidated inventory of exposed IP addresses belonging to their authorized attack surface across multiple asset-search engines. Each platform uses its own query syntax, authentication scheme, pagination model, and response format.
 
-`surface-ip-inventory` abstracts each platform behind a clean adapter interface (`providers/`), collects available pages using official documented APIs only, validates every IPv4/IPv6 address with Python's `ipaddress` module, filters results against your mandatory `scope.json`, removes duplicates across pages and providers, and exports a clean `results/ips.txt` alongside supporting CSV, JSON, and error log files.
+`surface-ip-inventory` abstracts each platform behind a clean adapter interface (`surface_ip_inventory/providers/`), collects available pages using official documented APIs only, validates every IPv4/IPv6 address with Python's `ipaddress` module, filters results against your mandatory `scope.json`, removes duplicates across pages and providers, and exports a clean `results/ips.txt` alongside supporting CSV, JSON, and error log files.
 
 It performs **no active scanning, no exploitation, no vulnerability probing, no HTML scraping, and no browser-cookie automation**.
 
@@ -99,7 +99,11 @@ It performs **no active scanning, no exploitation, no vulnerability probing, no 
 
 ## 5. Installation
 
-### Windows (PowerShell)
+`surface-ip-inventory` supports **two installation & usage methods** — choose whichever fits your workflow.
+
+### Method 1: Run from Source (`requirements.txt` + `python main.py`)
+
+**Windows (PowerShell):**
 
 ```powershell
 git clone https://github.com/VictorAzariah/surface-ip-inventory.git
@@ -107,16 +111,10 @@ cd surface-ip-inventory
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+python main.py providers
 ```
 
-To also install test dependencies:
-
-```powershell
-pip install -r requirements-dev.txt
-pytest
-```
-
-### Kali Linux / Debian / Ubuntu
+**Kali Linux / Debian / Ubuntu:**
 
 ```bash
 git clone https://github.com/VictorAzariah/surface-ip-inventory.git
@@ -124,13 +122,55 @@ cd surface-ip-inventory
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+python main.py providers
 ```
 
-To run the unit test suite:
+### Method 2: Package Install (`setup.py` / `pip install`) — Run from Anywhere
+
+Install `surface-ip-inventory` as a Python package and console command via `setup.py` / `pyproject.toml`:
+
+**From a local clone (standard or editable):**
+
+```bash
+git clone https://github.com/VictorAzariah/surface-ip-inventory.git
+cd surface-ip-inventory
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .\.venv\Scripts\Activate.ps1
+
+pip install .               # Standard install via setup.py / pyproject.toml
+# Or for active development:
+pip install -e ".[dev]"
+```
+
+**Or directly from GitHub in one command (no manual clone needed):**
+
+```bash
+pip install "git+https://github.com/VictorAzariah/surface-ip-inventory.git"
+
+# Or isolated with pipx (recommended for global CLI tools on Kali Linux / macOS / Windows):
+pipx install "git+https://github.com/VictorAzariah/surface-ip-inventory.git"
+```
+
+Once installed with Method 2, you can run the tool from **any directory** using either:
+
+```bash
+surface-ip-inventory --version
+surface-ip-inventory providers
+surface-ip-inventory queries --shodan
+surface-ip-inventory queries --fofa
+surface-ip-inventory collect --provider shodan --query 'http.html:"WordPress"' --scope scope.json
+
+# Or as a Python module:
+python -m surface_ip_inventory providers
+```
+
+> **Note:** On modern Python (3.12+/3.13+), `pip install .` (which invokes `setup.py` via `setuptools.build_meta`) is preferred over legacy `python setup.py install`, which setuptools has deprecated.
+
+To run the unit test suite (works with either method):
 
 ```bash
 pip install -r requirements-dev.txt
-pytest
+pytest -v
 ```
 
 ---

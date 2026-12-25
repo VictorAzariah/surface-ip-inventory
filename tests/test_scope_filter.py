@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from core.models import AssetRecord
-from core.scope_filter import ScopeError, ScopeFilter, normalize_asn, normalize_domain
+from surface_ip_inventory.core.models import AssetRecord
+from surface_ip_inventory.core.scope_filter import ScopeError, ScopeFilter, normalize_asn, normalize_domain
 
 
 def test_normalize_asn() -> None:
