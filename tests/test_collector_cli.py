@@ -180,3 +180,82 @@ def test_cli_collect_end_to_end_with_mocked_provider(
     assert "Top Matching IPs:" in stdout
     assert "203.0.113.20             9" in stdout
     assert "Out-of-Scope   : 1" in stdout
+
+
+def test_cli_collect_append_prevents_duplicate_ips_across_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scope_file = tmp_path / "scope.json"
+    scope_file.write_text(json.dumps({"cidrs": ["203.0.113.0/24"]}), encoding="utf-8")
+    out_txt = tmp_path / "results" / "ips.txt"
+
+    run1_stub = _StubProvider(
+        "shodan",
+        result=ProviderResult(
+            provider="shodan",
+            display_name="Shodan",
+            query='http.html:"WordPress"',
+            total_results=2,
+            records=[
+                AssetRecord(ip="203.0.113.10", provider="shodan"),
+                AssetRecord(ip="203.0.113.2", provider="shodan"),
+            ],
+        ),
+    )
+    run2_stub = _StubProvider(
+        "fofa",
+        result=ProviderResult(
+            provider="fofa",
+            display_name="FOFA",
+            query='body="WordPress"',
+            total_results=3,
+            records=[
+                AssetRecord(ip="::ffff:203.0.113.10", provider="fofa"),
+                AssetRecord(ip="203.0.113.2", provider="fofa"),
+                AssetRecord(ip="203.0.113.30", provider="fofa"),
+            ],
+        ),
+    )
+
+    monkeypatch.setattr(cli, "build_providers", lambda _cfg: {"shodan": run1_stub, "fofa": run2_stub})
+
+    assert (
+        cli.main(
+            [
+                "collect",
+                "--provider",
+                "shodan",
+                "--query",
+                'http.html:"WordPress"',
+                "--scope",
+                str(scope_file),
+                "--output",
+                str(out_txt),
+                "--authorized",
+            ]
+        )
+        == 0
+    )
+    assert (
+        cli.main(
+            [
+                "collect",
+                "--provider",
+                "fofa",
+                "--query",
+                'body="WordPress"',
+                "--scope",
+                str(scope_file),
+                "--output",
+                str(out_txt),
+                "--append",
+                "--authorized",
+            ]
+        )
+        == 0
+    )
+
+    lines = out_txt.read_text(encoding="utf-8").splitlines()
+    assert lines == ["203.0.113.2", "203.0.113.10", "203.0.113.30"]
+    assert len(lines) == len(set(lines))
+

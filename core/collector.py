@@ -30,6 +30,7 @@ def run_collection(
     output_txt: Path | str,
     secrets_to_redact: tuple[str, ...] = (),
     top_n: int = 10,
+    append_txt: bool = False,
     stop_event: threading.Event | None = None,
 ) -> CollectionSummary:
     """Execute queries across selected providers independently and export results.
@@ -138,11 +139,24 @@ def run_collection(
         interrupted=interrupted,
     )
 
-    export_results(
+    written_count, skipped_existing = export_results(
         summary,
         output_txt=txt_path,
         output_csv=csv_path,
         output_json=json_path,
         errors_log=errors_log_path,
+        append_txt=append_txt,
     )
+    if skipped_existing:
+        logger.warning(
+            "Skipped %d invalid line(s) while merging existing %s.",
+            skipped_existing,
+            txt_path,
+        )
+    if append_txt:
+        logger.info(
+            "Merged with existing %s: %d unique IP(s) stored without duplicates.",
+            txt_path,
+            written_count,
+        )
     return summary

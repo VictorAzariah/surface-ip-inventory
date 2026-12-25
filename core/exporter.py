@@ -4,21 +4,70 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
-from core.ip_validator import sort_ips
+from core.ip_validator import sort_ips, validate_ip
 from core.models import CollectionSummary
 
 SEPARATOR = "=" * 40
 
 
-def _write_clean_ips_txt(summary: CollectionSummary, path: Path) -> None:
-    """Write strictly unique, valid, sorted IP addresses — one per line, nothing else."""
+def load_existing_ips(path: Path) -> tuple[list[str], int]:
+    """Read and validate existing IPs from a TXT file for duplicate-free merging."""
+    if not path.is_file():
+        return [], 0
+    valid: list[str] = []
+    skipped = 0
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        canonical = validate_ip(line)
+        if canonical is None:
+            skipped += 1
+        else:
+            valid.append(canonical)
+    return valid, skipped
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    """Write text atomically inside the target directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    clean_ips = sort_ips(item.ip for item in summary.ips)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _write_clean_ips_txt(
+    summary: CollectionSummary,
+    path: Path,
+    *,
+    append: bool = False,
+) -> tuple[int, int]:
+    """Write strictly unique, valid, sorted IP addresses — one per line, nothing else.
+
+    Returns (final_unique_count, skipped_invalid_existing_count).
+    """
+    candidates = [item.ip for item in summary.ips]
+    skipped_existing = 0
+    if append:
+        existing_ips, skipped_existing = load_existing_ips(path)
+        candidates.extend(existing_ips)
+    clean_ips = sort_ips(candidates)
     content = "\n".join(clean_ips) + ("\n" if clean_ips else "")
-    path.write_text(content, encoding="utf-8", newline="\n")
+    _atomic_write_text(path, content)
+    return len(clean_ips), skipped_existing
 
 
 def _write_summary_csv(summary: CollectionSummary, path: Path) -> None:
@@ -112,17 +161,22 @@ def export_results(
     output_csv: Path | None = None,
     output_json: Path | None = None,
     errors_log: Path | None = None,
-) -> None:
-    """Persist ips.txt and supporting CSV, JSON, and error log files."""
+    append_txt: bool = False,
+) -> tuple[int, int]:
+    """Persist ips.txt (guaranteed unique) and supporting CSV, JSON, and error log files.
+
+    Returns (written_unique_ips_count, skipped_invalid_existing_count).
+    """
     txt_path = Path(output_txt) if output_txt is not None else Path(summary.output_txt)
     csv_path = Path(output_csv) if output_csv is not None else Path(summary.output_csv)
     json_path = Path(output_json) if output_json is not None else Path(summary.output_json)
     log_path = Path(errors_log) if errors_log is not None else Path(summary.output_errors_log)
 
-    _write_clean_ips_txt(summary, txt_path)
+    written_count, skipped_existing = _write_clean_ips_txt(summary, txt_path, append=append_txt)
     _write_summary_csv(summary, csv_path)
     _write_summary_json(summary, json_path)
     _write_errors_log(summary, log_path)
+    return written_count, skipped_existing
 
 
 def format_terminal_summary(summary: CollectionSummary) -> str:

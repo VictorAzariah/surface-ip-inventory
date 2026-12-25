@@ -76,3 +76,42 @@ def test_deduplicate_counts_and_no_fabricated_facet_counts() -> None:
     assert shodan_stat.top_ips[1] == ("203.0.113.10", 7)
     assert fofa_stat.has_api_facet_counts is False
     assert all(count is None for _, count in fofa_stat.top_ips)
+
+
+def test_ipv4_mapped_and_ipv6_case_variants_never_duplicate() -> None:
+    scope = ScopeFilter.from_dict(
+        {"cidrs": ["203.0.113.0/24", "2001:db8::/32"]}
+    )
+    shodan = ProviderResult(
+        provider="shodan",
+        display_name="Shodan",
+        query='http.html:"WordPress"',
+        total_results=4,
+        records=[
+            AssetRecord(ip="203.0.113.10", provider="shodan"),
+            AssetRecord(ip="::ffff:203.0.113.10", provider="shodan"),
+            AssetRecord(ip="2001:0DB8:0000:0000::000A", provider="shodan"),
+        ],
+        facet_entries=[
+            FacetEntry(ip="::FFFF:203.0.113.10", count=6),
+        ],
+    )
+    fofa = ProviderResult(
+        provider="fofa",
+        display_name="FOFA",
+        query='body="WordPress"',
+        total_results=2,
+        records=[
+            AssetRecord(ip="203.0.113.10", provider="fofa"),
+            AssetRecord(ip="2001:db8::a", provider="fofa"),
+        ],
+    )
+
+    agg = deduplicate_and_filter([shodan, fofa], scope)
+    ips = [item.ip for item in agg.ips]
+
+    assert ips == ["203.0.113.10", "2001:db8::a"]
+    assert len(ips) == len(set(ips))
+    assert agg.cross_provider_duplicates == 2
+    assert agg.total_duplicates_removed == 3
+

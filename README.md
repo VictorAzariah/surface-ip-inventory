@@ -42,8 +42,9 @@ It performs **no active scanning, no exploitation, no vulnerability probing, no 
 - **Mandatory authorized-scope enforcement**: Requires `scope.json` with concrete CIDRs, ASNs, and/or domains; rejects unrestricted ranges (`0.0.0.0/0`, `::/0`, IPv4 `< /8`, IPv6 `< /16`) and wildcard-only domains.
 - **Explicit authorization gate**: Prompts for interactive `YES` confirmation (or requires `--authorized` in non-interactive shells) before querying any API.
 - **Official facet/count collection**: Queries Shodan's `/shodan/host/count` (`facets=ip`) to collect official per-IP matching counts without inventing counts when an API does not provide them.
-- **Strict IP validation & normalization**: Extracts IPv4 and IPv6 addresses, normalizes compressed IPv6 notation, rejects malformed values, and sorts numerically (IPv4 before IPv6).
-- **Cross-page & cross-provider deduplication**: Collapses repeated observations and merges metadata (ASNs, domains, ports, organizations).
+- **Strict IP validation & normalization**: Extracts IPv4 and IPv6 addresses, normalizes compressed IPv6 notation and unwraps IPv4-mapped IPv6 (`::ffff:x.x.x.x`), rejects malformed values, and sorts numerically (IPv4 before IPv6).
+- **Duplicate-free storage**: Collapses duplicates across pages, across providers, and across repeat runs (with `--append`), writing `results/ips.txt` atomically with strictly unique lines.
+- **Built-in Shodan & FOFA query catalogs**: Separate CLI options (`queries --shodan`, `queries --fofa`, `queries --all`) with category, keyword, and JSON filtering.
 - **Reliability & safety**:
   - Configurable HTTP timeouts and retry with exponential backoff (respecting `Retry-After` on HTTP 429/5xx).
   - Provider isolation so one failing provider does not stop others.
@@ -220,6 +221,28 @@ When running in an interactive terminal, `collect` displays the loaded scope and
 python main.py providers
 ```
 
+### List Shodan and FOFA query types (separate options)
+
+```bash
+# List all Shodan search filters and example queries
+python main.py queries --shodan
+
+# List all FOFA operators, fields, and example queries
+python main.py queries --fofa
+
+# List both catalogs
+python main.py queries --all
+
+# Filter by category or keyword
+python main.py queries --shodan --category http
+python main.py queries --fofa --category tls
+python main.py queries --shodan --search wordpress
+
+# List available category names or export as JSON
+python main.py queries --fofa --list-categories
+python main.py queries --all --json
+```
+
 ### Collect from Shodan
 
 ```bash
@@ -276,6 +299,7 @@ python main.py collect --all --queries-file queries.json --scope scope.json
 | Flag | Description |
 | :--- | :--- |
 | `--output <path>` | Custom output path for the clean IP list (default: `results/ips.txt`). Supporting files are written in the same directory. |
+| `--append` | Merge new in-scope IPs with existing valid IPs in `--output` while removing duplicates (including IPv4-mapped IPv6 and uncompressed IPv6 variants) and keeping the file sorted. |
 | `--max-results <int>` | Maximum raw records to fetch per provider (default: `100` or `DEFAULT_MAX_RESULTS`). |
 | `--top <int>` | Number of IPs displayed per provider in the terminal summary (default: `10`). |
 | `--timeout <float>` | Per-request HTTP timeout in seconds (default: `20`). |

@@ -14,6 +14,13 @@ from pathlib import Path
 from config import DEFAULT_OUTPUT_TXT, AppConfig, redact_secrets
 from core.collector import run_collection
 from core.exporter import format_terminal_summary
+from core.query_catalog import (
+    catalogs_to_dict,
+    filter_catalog,
+    format_query_catalog,
+    get_catalog,
+    list_categories,
+)
 from core.scope_filter import ScopeError, ScopeFilter
 from providers import PROVIDER_ORDER, BaseProvider, build_providers
 
@@ -71,6 +78,45 @@ def build_parser() -> argparse.ArgumentParser:
         help="List supported providers, credential configuration status, and docs links.",
     )
 
+    # `queries` subcommand (separate options for Shodan and FOFA query catalogs)
+    queries = subparsers.add_parser(
+        "queries",
+        help="List search filters, operators, and example queries for Shodan and/or FOFA.",
+    )
+    queries.add_argument(
+        "--shodan",
+        action="store_true",
+        help="Show Shodan search filters and example asset-discovery queries.",
+    )
+    queries.add_argument(
+        "--fofa",
+        action="store_true",
+        help="Show FOFA search operators, fields, and example asset-discovery queries.",
+    )
+    queries.add_argument(
+        "--all",
+        action="store_true",
+        help="Show query catalogs for both Shodan and FOFA.",
+    )
+    queries.add_argument(
+        "--category",
+        help="Filter by category (e.g. network, http, tls, services, cms, geo, metadata, operators, combinations).",
+    )
+    queries.add_argument(
+        "--search",
+        help="Filter entries matching a keyword (case-insensitive).",
+    )
+    queries.add_argument(
+        "--list-categories",
+        action="store_true",
+        help="List available category names for the selected provider(s).",
+    )
+    queries.add_argument(
+        "--json",
+        action="store_true",
+        help="Output the query catalog in JSON format.",
+    )
+
     # `collect` subcommand
     collect = subparsers.add_parser(
         "collect",
@@ -125,6 +171,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         default=str(DEFAULT_OUTPUT_TXT),
         help="Path for the clean IP TXT output file (default: results/ips.txt).",
+    )
+    collect.add_argument(
+        "--append",
+        action="store_true",
+        help=(
+            "Merge new in-scope IPs with any existing valid IPs in --output while "
+            "removing duplicates and keeping the file sorted."
+        ),
     )
     collect.add_argument(
         "--max-results",
@@ -308,6 +362,55 @@ def _confirm_authorization(scope: ScopeFilter, scope_path: str, authorized_flag:
     return True
 
 
+def _cmd_queries(args: argparse.Namespace) -> int:
+    selected_names: list[str] = []
+    if args.all or args.shodan:
+        selected_names.append("shodan")
+    if args.all or args.fofa:
+        selected_names.append("fofa")
+
+    if not selected_names:
+        print(
+            "Error: Specify --shodan, --fofa, or --all to list query syntax and examples "
+            "(e.g. `python main.py queries --shodan` or `python main.py queries --fofa`).",
+            file=sys.stderr,
+        )
+        return 2
+
+    raw_catalogs = [get_catalog(name) for name in selected_names]
+
+    if args.list_categories:
+        categories = list_categories(raw_catalogs)
+        if args.json:
+            print(json.dumps({"providers": selected_names, "categories": categories}, indent=2))
+        else:
+            print(f"Categories for {', '.join(c.display_name for c in raw_catalogs)}:")
+            for cat in categories:
+                print(f"  - {cat}")
+        return 0
+
+    filtered = [
+        filter_catalog(catalog, category=args.category, search=args.search)
+        for catalog in raw_catalogs
+    ]
+
+    if args.category:
+        valid_categories = set(list_categories(raw_catalogs))
+        if args.category.strip().lower() not in valid_categories:
+            print(
+                f"Error: Unknown category {args.category!r}. "
+                f"Available: {', '.join(sorted(valid_categories))}",
+                file=sys.stderr,
+            )
+            return 2
+
+    if args.json:
+        print(json.dumps(catalogs_to_dict(filtered), indent=2))
+    else:
+        print(format_query_catalog(filtered))
+    return 0
+
+
 def _cmd_providers(config: AppConfig) -> int:
     providers = build_providers(config)
     print("=" * 72)
@@ -382,6 +485,7 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
             output_txt=args.output,
             secrets_to_redact=config.secret_values(),
             top_n=args.top,
+            append_txt=args.append,
             stop_event=stop_event,
         )
     finally:
@@ -405,6 +509,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "providers":
             return _cmd_providers(config)
+        if args.command == "queries":
+            return _cmd_queries(args)
         if args.command == "collect":
             return _cmd_collect(args, config)
     except KeyboardInterrupt:

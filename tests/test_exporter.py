@@ -158,3 +158,32 @@ def test_format_terminal_summary_matches_reference_layout(tmp_path: Path) -> Non
     assert "203.0.113.10             12" in rendered
     assert "2001:db8::1              N/A" in rendered
     assert summary.output_txt in rendered
+
+
+def test_export_results_append_merges_and_prevents_duplicates(tmp_path: Path) -> None:
+    summary = _sample_summary(tmp_path)
+    txt_path = Path(summary.output_txt)
+    txt_path.parent.mkdir(parents=True, exist_ok=True)
+    txt_path.write_text(
+        "203.0.113.10\n"
+        "::ffff:203.0.113.2\n"
+        "2001:0DB8::0001\n"
+        "203.0.113.50\n"
+        "not-an-ip\n"
+        "203.0.113.50\n",
+        encoding="utf-8",
+    )
+
+    written, skipped = export_results(summary, append_txt=True)
+    lines = txt_path.read_text(encoding="utf-8").splitlines()
+
+    assert skipped == 1
+    assert written == 4
+    assert lines == [
+        "203.0.113.2",
+        "203.0.113.10",
+        "203.0.113.50",
+        "2001:db8::1",
+    ]
+    assert len(lines) == len(set(lines))
+

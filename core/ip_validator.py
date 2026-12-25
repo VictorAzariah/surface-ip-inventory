@@ -22,9 +22,14 @@ def parse_ip(raw: Any) -> IPAddress | None:
     if not candidate or "/" in candidate or "%" in candidate:
         return None
     try:
-        return ipaddress.ip_address(candidate)
+        ip_obj = ipaddress.ip_address(candidate)
     except ValueError:
         return None
+    # Unwrap IPv4-mapped IPv6 addresses (e.g. ::ffff:203.0.113.10 -> 203.0.113.10)
+    # so equivalent addresses never get stored twice or miss IPv4 CIDR scope checks.
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        return ip_obj.ipv4_mapped
+    return ip_obj
 
 
 def validate_ip(raw: Any) -> str | None:

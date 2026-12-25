@@ -22,6 +22,8 @@ from core.ip_validator import (
         ("  198.51.100.7  ", "198.51.100.7"),
         ("2001:0db8:0000:0000:0000:0000:0000:0001", "2001:db8::1"),
         ("[2001:0db8::00ff]", "2001:db8::ff"),
+        ("::ffff:203.0.113.10", "203.0.113.10"),
+        ("::FFFF:203.0.113.10", "203.0.113.10"),
     ],
 )
 def test_validate_ip_accepts_ipv4_and_ipv6(raw: str, expected: str) -> None:
