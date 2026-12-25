@@ -60,6 +60,55 @@ def _positive_float(value: str) -> float:
     return parsed
 
 
+def _add_credential_args(parser: argparse.ArgumentParser) -> None:
+    """Attach optional CLI API credential override flags to a subcommand parser."""
+    creds = parser.add_argument_group(
+        "API credentials (optional; overrides .env and environment variables)",
+        description=(
+            "Note: Prefer .env or environment variables on shared systems so keys "
+            "are not saved in shell history."
+        ),
+    )
+    creds.add_argument("--shodan-key", default=None, help="Shodan API key (SHODAN_API_KEY).")
+    creds.add_argument("--fofa-key", default=None, help="FOFA API key (FOFA_KEY).")
+    creds.add_argument("--fofa-email", default=None, help="FOFA account email (FOFA_EMAIL, optional).")
+    creds.add_argument("--censys-id", default=None, help="Censys Search v2 API ID (CENSYS_API_ID).")
+    creds.add_argument(
+        "--censys-secret", default=None, help="Censys Search v2 API secret (CENSYS_API_SECRET)."
+    )
+    creds.add_argument(
+        "--censys-token",
+        default=None,
+        help="Censys Platform API v3 Bearer token (CENSYS_API_TOKEN).",
+    )
+    creds.add_argument(
+        "--censys-org-id",
+        default=None,
+        help="Censys Platform API v3 organization ID (CENSYS_ORG_ID, optional).",
+    )
+    creds.add_argument("--zoomeye-key", default=None, help="ZoomEye API key (ZOOMEYE_API_KEY).")
+
+
+def _apply_cli_credentials(config: AppConfig, args: argparse.Namespace) -> AppConfig:
+    """Return a copy of config with non-empty CLI API key flags taking precedence."""
+    field_map = {
+        "shodan_api_key": getattr(args, "shodan_key", None),
+        "fofa_key": getattr(args, "fofa_key", None),
+        "fofa_email": getattr(args, "fofa_email", None),
+        "censys_api_id": getattr(args, "censys_id", None),
+        "censys_api_secret": getattr(args, "censys_secret", None),
+        "censys_api_token": getattr(args, "censys_token", None),
+        "censys_org_id": getattr(args, "censys_org_id", None),
+        "zoomeye_api_key": getattr(args, "zoomeye_key", None),
+    }
+    updates = {
+        attr: value.strip()
+        for attr, value in field_map.items()
+        if isinstance(value, str) and value.strip()
+    }
+    return replace(config, **updates) if updates else config
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="surface-ip-inventory",
@@ -101,10 +150,11 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=False)
 
     # `providers` subcommand
-    subparsers.add_parser(
+    providers_parser = subparsers.add_parser(
         "providers",
         help="List supported providers, credential configuration status, and docs links.",
     )
+    _add_credential_args(providers_parser)
 
     # `queries` subcommand (separate options for Shodan and FOFA query catalogs)
     queries = subparsers.add_parser(
@@ -150,6 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
         "collect",
         help="Collect, validate, deduplicate, and scope-filter IP addresses from official APIs.",
     )
+    _add_credential_args(collect)
     selection = collect.add_mutually_exclusive_group(required=True)
     selection.add_argument(
         "--provider",
@@ -576,6 +627,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("the following arguments are required: command (or pass --update)")
 
     config = AppConfig.from_env(env_file=args.env_file)
+    config = _apply_cli_credentials(config, args)
 
     try:
         if args.command == "providers":

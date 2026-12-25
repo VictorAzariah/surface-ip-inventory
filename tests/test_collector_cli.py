@@ -312,3 +312,94 @@ def test_cli_no_banner_and_json_clean(capsys: pytest.CaptureFixture[str]) -> Non
     parsed = json.loads(json_out)
     assert "shodan" in parsed
 
+
+def test_cli_credential_flags_override_env_and_never_leak(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    for var in (
+        "SHODAN_API_KEY",
+        "FOFA_KEY",
+        "FOFA_EMAIL",
+        "CENSYS_API_ID",
+        "CENSYS_API_SECRET",
+        "CENSYS_API_TOKEN",
+        "CENSYS_ORG_ID",
+        "ZOOMEYE_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    shodan_secret = "cli-shodan-super-secret-98765"
+    fofa_secret = "cli-fofa-super-secret-54321"
+    zoomeye_secret = "cli-zoomeye-super-secret-11111"
+    censys_token = "cli-censys-pat-secret-22222"
+
+    code = cli.main(
+        [
+            "providers",
+            "--shodan-key",
+            shodan_secret,
+            "--fofa-key",
+            fofa_secret,
+            "--fofa-email",
+            "user@example.com",
+            "--censys-token",
+            censys_token,
+            "--censys-org-id",
+            "org-1",
+            "--zoomeye-key",
+            zoomeye_secret,
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert out.count("CONFIGURED") == 4
+    assert "v3 Platform API" in out
+    assert "key + email" in out
+    for secret in (shodan_secret, fofa_secret, censys_token, zoomeye_secret):
+        assert secret not in out
+
+    # Also verify collect passes CLI key into provider config and redacts it from logs.
+    captured: dict[str, str | None] = {}
+
+    def fake_build_providers(cfg: AppConfig):
+        captured["shodan_api_key"] = cfg.shodan_api_key
+        return {
+            "shodan": _StubProvider(
+                "shodan",
+                result=ProviderResult(
+                    provider="shodan",
+                    display_name="Shodan",
+                    query='http.html:"WordPress"',
+                    total_results=1,
+                    records=[AssetRecord(ip="203.0.113.10", provider="shodan")],
+                    errors=[f"Auth failed with {shodan_secret}"],
+                ),
+            )
+        }
+
+    monkeypatch.setattr(cli, "build_providers", fake_build_providers)
+    out_txt = tmp_path / "results" / "ips.txt"
+    code = cli.main(
+        [
+            "collect",
+            "--provider",
+            "shodan",
+            "--shodan-key",
+            shodan_secret,
+            "--query",
+            'http.html:"WordPress"',
+            "--output",
+            str(out_txt),
+            "--authorized",
+        ]
+    )
+    stdout = capsys.readouterr().out
+    err_log = (tmp_path / "results" / "errors.log").read_text(encoding="utf-8")
+
+    assert code == 0
+    assert captured["shodan_api_key"] == shodan_secret
+    assert shodan_secret not in stdout
+    assert shodan_secret not in err_log
+    assert "[REDACTED]" in err_log
+

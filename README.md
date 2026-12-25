@@ -18,7 +18,7 @@ Inspired by Shodan's Facet Analysis view (`ip` facet counts ranked alongside tot
      ___) | |_| | |  |  _| (_| | (_|  __/  | ||  __/
     |____/ \__,_|_|  |_|  \__,_|\___\___| |___|_|    I N V E N T O R Y
 
-      External Attack-Surface OSINT Collector  |  v1.3.1
+      External Attack-Surface OSINT Collector  |  v1.4.0
       Shodan  *  FOFA  *  Censys  *  ZoomEye
   ====================================================================
 ```
@@ -246,7 +246,27 @@ Verify which providers are configured (never prints secret values):
 python main.py providers
 ```
 
-> **Security:** `.env` and `scope.json` are excluded in `.gitignore`. Never hardcode or commit API keys, personal access tokens, private scope files, or sensitive results.
+### Pass API keys directly on the CLI (optional)
+
+You can also pass credentials directly via flags on `collect` and `providers` (CLI flags override environment variables and `.env`):
+
+| CLI Flag | Overrides Env Var |
+| :--- | :--- |
+| `--shodan-key <KEY>` | `SHODAN_API_KEY` |
+| `--fofa-key <KEY>` | `FOFA_KEY` |
+| `--fofa-email <EMAIL>` | `FOFA_EMAIL` (optional) |
+| `--censys-id <ID>` | `CENSYS_API_ID` |
+| `--censys-secret <SECRET>` | `CENSYS_API_SECRET` |
+| `--censys-token <TOKEN>` | `CENSYS_API_TOKEN` (Platform v3) |
+| `--censys-org-id <ORG_ID>` | `CENSYS_ORG_ID` (optional) |
+| `--zoomeye-key <KEY>` | `ZOOMEYE_API_KEY` |
+
+```bash
+surface-ip-inventory collect --provider shodan --shodan-key YOUR_KEY --query 'http.html:"WordPress"'
+surface-ip-inventory collect --provider fofa --fofa-key YOUR_KEY --query 'body="WordPress"'
+```
+
+> **Security:** `.env` and `scope.json` are excluded in `.gitignore`. On shared systems, prefer `.env` or environment variables over CLI flags, since command-line arguments can appear in shell history or process listings. Keys passed via CLI flags are still automatically redacted from logs and `errors.log`.
 
 ---
 
