@@ -1,4 +1,4 @@
-"""Self-update helper supporting both git clones and pip/pipx installs from GitHub."""
+"""Self-update helper supporting git clones, virtualenvs, pipx, and PEP 668 Linux systems."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,17 +43,68 @@ def parse_version(raw: str) -> tuple[int, ...] | None:
     return tuple(int(part) if part is not None else 0 for part in match.groups())
 
 
-def find_git_repo_root(start: Path | None = None) -> Path | None:
-    """Return the enclosing repo root if running from a git checkout."""
-    candidate = (start or Path(__file__).resolve().parents[1]).resolve()
-    if (candidate / ".git").exists():
-        return candidate
+def _is_this_repo(path: Path) -> bool:
+    return (path / ".git").exists() and (path / "surface_ip_inventory" / "__init__.py").is_file()
+
+
+def _is_editable_install(repo_root: Path) -> bool:
+    try:
+        Path(__file__).resolve().relative_to(repo_root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def find_git_repo_root(start: Path | None = None, cwd: Path | None = None) -> Path | None:
+    """Locate the surface-ip-inventory git checkout from module path or current directory."""
+    module_root = (start or Path(__file__).resolve().parents[1]).resolve()
+    if _is_this_repo(module_root):
+        return module_root
+
+    working_dir = (cwd or Path.cwd()).resolve()
+    if _is_this_repo(working_dir):
+        return working_dir
     return None
 
 
 def _is_pipx_env(prefix: str | None = None) -> bool:
     path_str = (prefix if prefix is not None else sys.prefix).replace("\\", "/").lower()
     return "/pipx/venvs/" in path_str
+
+
+def is_externally_managed(
+    *,
+    stdlib_path: str | None = None,
+    prefix: str | None = None,
+    base_prefix: str | None = None,
+) -> bool:
+    """Return True on PEP 668 externally-managed system Python (e.g. Kali/Debian)."""
+    eff_prefix = prefix if prefix is not None else sys.prefix
+    eff_base = base_prefix if base_prefix is not None else sys.base_prefix
+    if eff_prefix != eff_base:
+        # Virtual environments and pipx environments are isolated, not externally managed.
+        return False
+    stdlib = stdlib_path if stdlib_path is not None else sysconfig.get_path("stdlib")
+    if not stdlib:
+        return False
+    return (Path(stdlib) / "EXTERNALLY-MANAGED").is_file()
+
+
+def _pep668_instructions(target: str, *, include_git_note: bool = False) -> tuple[str, ...]:
+    lines: list[str] = []
+    if include_git_note:
+        lines.append("Git repository updated, but Python environment is externally managed (PEP 668).")
+    else:
+        lines.append("This Python environment is externally managed (PEP 668, e.g. Kali Linux / Debian).")
+    lines.extend(
+        [
+            "Choose one of the following to finish updating:",
+            f'  1) Recommended (isolated): pipx install --force "{GITHUB_GIT_URL}"',
+            f'  2) Virtual environment   : python3 -m venv .venv && .venv/bin/pip install "{target}"',
+            "  3) Explicit opt-in       : surface-ip-inventory --update --break-system-packages",
+        ]
+    )
+    return tuple(lines)
 
 
 def _run_cmd(
@@ -87,6 +139,9 @@ def update_from_git(
     run_fn: RunFn = subprocess.run,
     which_fn: Callable[[str], str | None] = shutil.which,
     python_executable: str = sys.executable,
+    break_system_packages: bool = False,
+    externally_managed: bool | None = None,
+    editable: bool | None = None,
 ) -> UpdateResult:
     """Safely fetch and fast-forward updates inside a git checkout."""
     if not which_fn("git"):
@@ -216,18 +271,44 @@ def update_from_git(
         new_short = new_head_proc.stdout.strip() or "unknown"
         new_version = _read_version_from_file(repo_root) or __version__
 
+        is_editable = editable if editable is not None else _is_editable_install(repo_root)
+        needs_reinstall = (not is_editable) or bool(changed_files & DEPENDENCY_FILES)
+        env_managed = (
+            externally_managed if externally_managed is not None else is_externally_managed()
+        )
+
         details: list[str] = list(incoming)
-        if changed_files & DEPENDENCY_FILES:
-            if (repo_root / "setup.py").is_file() or (repo_root / "pyproject.toml").is_file():
-                pip_cmd = [python_executable, "-m", "pip", "install", "-e", str(repo_root)]
+        if needs_reinstall:
+            if env_managed and not break_system_packages:
+                details.extend(_pep668_instructions(".", include_git_note=True))
             else:
-                pip_cmd = [python_executable, "-m", "pip", "install", "-r", str(repo_root / "requirements.txt")]
-            pip_proc = _run_cmd(pip_cmd, cwd=repo_root, timeout=180, run_fn=run_fn)
-            if pip_proc.returncode != 0:
-                err = (pip_proc.stderr or pip_proc.stdout).strip()
-                details.append(f"Warning: Code updated, but dependency refresh failed: {err}")
-            else:
-                details.append("Dependencies/package metadata updated successfully.")
+                if (repo_root / "setup.py").is_file() or (repo_root / "pyproject.toml").is_file():
+                    pip_cmd = [python_executable, "-m", "pip", "install"]
+                    if is_editable:
+                        pip_cmd.extend(["-e", str(repo_root)])
+                    else:
+                        pip_cmd.append(str(repo_root))
+                else:
+                    pip_cmd = [
+                        python_executable,
+                        "-m",
+                        "pip",
+                        "install",
+                        "-r",
+                        str(repo_root / "requirements.txt"),
+                    ]
+                if break_system_packages:
+                    pip_cmd.append("--break-system-packages")
+
+                pip_proc = _run_cmd(pip_cmd, cwd=repo_root, timeout=180, run_fn=run_fn)
+                if pip_proc.returncode != 0:
+                    err = (pip_proc.stderr or pip_proc.stdout).strip()
+                    if "externally-managed-environment" in err.lower():
+                        details.extend(_pep668_instructions(".", include_git_note=True))
+                    else:
+                        details.append(f"Warning: Code updated, but pip refresh failed: {err}")
+                else:
+                    details.append("Installed package and dependencies updated successfully.")
 
         return UpdateResult(
             ok=True,
@@ -249,6 +330,8 @@ def update_from_github_release(
     run_fn: RunFn = subprocess.run,
     python_executable: str = sys.executable,
     env_prefix: str | None = None,
+    break_system_packages: bool = False,
+    externally_managed: bool | None = None,
 ) -> UpdateResult:
     """Check GitHub Releases and upgrade a pip-installed copy when newer."""
     headers = {
@@ -307,7 +390,24 @@ def update_from_github_release(
             ),
         )
 
-    pip_cmd = [python_executable, "-m", "pip", "install", "--upgrade", GITHUB_GIT_URL]
+    env_managed = (
+        externally_managed
+        if externally_managed is not None
+        else is_externally_managed(prefix=env_prefix)
+    )
+    if env_managed and not break_system_packages:
+        return UpdateResult(
+            ok=False,
+            updated=False,
+            message=f"Update available: v{current_version} -> {latest_tag}, but automatic pip upgrade was skipped.",
+            details=_pep668_instructions(GITHUB_GIT_URL),
+        )
+
+    pip_cmd = [python_executable, "-m", "pip", "install", "--upgrade"]
+    if break_system_packages:
+        pip_cmd.append("--break-system-packages")
+    pip_cmd.append(GITHUB_GIT_URL)
+
     try:
         pip_proc = _run_cmd(pip_cmd, timeout=180, run_fn=run_fn)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -315,6 +415,13 @@ def update_from_github_release(
 
     if pip_proc.returncode != 0:
         err = (pip_proc.stderr or pip_proc.stdout).strip()
+        if "externally-managed-environment" in err.lower():
+            return UpdateResult(
+                ok=False,
+                updated=False,
+                message=f"Update available: v{current_version} -> {latest_tag}, but pip blocked system modification.",
+                details=_pep668_instructions(GITHUB_GIT_URL),
+            )
         return UpdateResult(ok=False, updated=False, message=f"pip upgrade failed: {err}")
 
     release_url = payload.get("html_url")
@@ -333,9 +440,19 @@ def perform_update(
     run_fn: RunFn = subprocess.run,
     which_fn: Callable[[str], str | None] = shutil.which,
     client: httpx.Client | None = None,
+    break_system_packages: bool = False,
 ) -> UpdateResult:
     """Automatically update from GitHub via git pull (source checkout) or pip (package install)."""
     detected_root = repo_root if repo_root is not None else find_git_repo_root()
-    if detected_root is not None and (detected_root / ".git").exists():
-        return update_from_git(detected_root, run_fn=run_fn, which_fn=which_fn)
-    return update_from_github_release(client=client, run_fn=run_fn)
+    if detected_root is not None and _is_this_repo(detected_root):
+        return update_from_git(
+            detected_root,
+            run_fn=run_fn,
+            which_fn=which_fn,
+            break_system_packages=break_system_packages,
+        )
+    return update_from_github_release(
+        client=client,
+        run_fn=run_fn,
+        break_system_packages=break_system_packages,
+    )

@@ -81,6 +81,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Check GitHub for new updates and install them safely (git fast-forward or pip upgrade).",
     )
     parser.add_argument(
+        "--break-system-packages",
+        action="store_true",
+        help=(
+            "With --update on PEP 668 systems (e.g. Kali Linux/Debian), explicitly allow "
+            "pip to upgrade inside an externally-managed system Python."
+        ),
+    )
+    parser.add_argument(
         "--no-banner",
         action="store_true",
         help="Hide the ASCII art banner in terminal output.",
@@ -544,8 +552,8 @@ def _cmd_collect(args: argparse.Namespace, config: AppConfig) -> int:
     return 0
 
 
-def _cmd_update() -> int:
-    result = perform_update()
+def _cmd_update(*, break_system_packages: bool = False) -> int:
+    result = perform_update(break_system_packages=break_system_packages)
     stream = sys.stdout if result.ok else sys.stderr
     print(result.message, file=stream)
     for detail in result.details:
@@ -559,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.update:
         try:
-            return _cmd_update()
+            return _cmd_update(break_system_packages=args.break_system_packages)
         except KeyboardInterrupt:
             print("\nUpdate cancelled by user.", file=sys.stderr)
             return 130

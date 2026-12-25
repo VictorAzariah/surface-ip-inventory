@@ -18,7 +18,7 @@ Inspired by Shodan's Facet Analysis view (`ip` facet counts ranked alongside tot
      ___) | |_| | |  |  _| (_| | (_|  __/  | ||  __/
     |____/ \__,_|_|  |_|  \__,_|\___\___| |___|_|    I N V E N T O R Y
 
-      External Attack-Surface OSINT Collector  |  v1.3.0
+      External Attack-Surface OSINT Collector  |  v1.3.1
       Shodan  *  FOFA  *  Censys  *  ZoomEye
   ====================================================================
 ```
@@ -192,6 +192,7 @@ python main.py --update
 
 - **Git clone / editable install:** Fetches `origin` (with tags), verifies a clean working tree, fast-forwards safely (`git pull --ff-only`), and refreshes dependencies if `requirements.txt`, `setup.py`, or `pyproject.toml` changed. Never overwrites local changes or `.env` / `scope.json` / `results/`.
 - **pip / pipx install:** Checks the latest GitHub Release tag and upgrades via `pip install --upgrade git+https://github.com/VictorAzariah/surface-ip-inventory.git` (or prints the `pipx upgrade` command inside a `pipx` environment).
+- **Kali Linux / Debian (PEP 668):** Never silently forces system Python modifications. If an `externally-managed-environment` is detected, it prints clean `pipx`, `venv`, and explicit `--update --break-system-packages` opt-in commands (and still detects & fast-forwards git checkouts when run from the repo directory).
 
 To run the unit test suite (works with either method):
 

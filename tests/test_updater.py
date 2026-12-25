@@ -11,6 +11,8 @@ import pytest
 from surface_ip_inventory import cli
 from surface_ip_inventory.updater import (
     UpdateResult,
+    find_git_repo_root,
+    is_externally_managed,
     parse_version,
     update_from_git,
     update_from_github_release,
@@ -93,6 +95,8 @@ def test_update_from_git_fast_forwards_and_refreshes_deps(tmp_path: Path) -> Non
         run_fn=fake_run,
         which_fn=lambda _: "/usr/bin/git",
         python_executable="python",
+        externally_managed=False,
+        editable=True,
     )
     assert res.ok is True
     assert res.updated is True
@@ -173,6 +177,7 @@ def test_update_from_github_release_upgrades_via_pip() -> None:
             run_fn=fake_run,
             python_executable="python",
             env_prefix="/usr/local",
+            externally_managed=False,
         )
 
     assert res.ok is True
@@ -207,12 +212,122 @@ def test_update_from_github_release_pipx_hint() -> None:
 
 
 def test_cli_update_flag(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(
-        cli,
-        "perform_update",
-        lambda: UpdateResult(ok=True, updated=False, message="Already up to date (v1.2.0)."),
-    )
+    seen: dict[str, bool] = {}
+
+    def fake_update(*, break_system_packages: bool = False):
+        seen["break"] = break_system_packages
+        return UpdateResult(ok=True, updated=False, message="Already up to date (v1.3.1).")
+
+    monkeypatch.setattr(cli, "perform_update", fake_update)
     code = cli.main(["--update"])
     out = capsys.readouterr().out
     assert code == 0
+    assert seen["break"] is False
     assert "Already up to date" in out
+
+
+def test_find_git_repo_root_falls_back_to_cwd(tmp_path: Path) -> None:
+    fake_site_packages = tmp_path / "site-packages"
+    fake_site_packages.mkdir()
+    fake_repo = tmp_path / "tools" / "surface-ip-inventory"
+    (fake_repo / ".git").mkdir(parents=True)
+    (fake_repo / "surface_ip_inventory").mkdir(parents=True)
+    (fake_repo / "surface_ip_inventory" / "__init__.py").write_text('__version__ = "1.3.1"\n', encoding="utf-8")
+
+    assert find_git_repo_root(start=fake_site_packages, cwd=fake_repo) == fake_repo.resolve()
+    assert find_git_repo_root(start=fake_site_packages, cwd=fake_site_packages) is None
+
+
+def test_is_externally_managed_respects_venv(tmp_path: Path) -> None:
+    (tmp_path / "EXTERNALLY-MANAGED").write_text("[externally-managed]\n", encoding="utf-8")
+    assert is_externally_managed(stdlib_path=str(tmp_path), prefix="/usr", base_prefix="/usr") is True
+    assert is_externally_managed(stdlib_path=str(tmp_path), prefix="/tmp/venv", base_prefix="/usr") is False
+
+
+def test_update_from_github_release_handles_pep668_gracefully() -> None:
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"tag_name": "v1.4.0"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        res = update_from_github_release(
+            current_version="1.3.1",
+            client=client,
+            externally_managed=True,
+            break_system_packages=False,
+        )
+
+    assert res.ok is False
+    assert "externally managed" in " ".join(res.details).lower()
+    assert any("pipx install --force" in line for line in res.details)
+    assert any("--break-system-packages" in line for line in res.details)
+
+
+def test_update_from_github_release_allows_explicit_break_system_packages() -> None:
+    ran: list[list[str]] = []
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"tag_name": "v1.4.0"})
+
+    def fake_run(cmd, **_kwargs):
+        ran.append(cmd)
+        return _proc("ok")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        res = update_from_github_release(
+            current_version="1.3.1",
+            client=client,
+            run_fn=fake_run,
+            python_executable="python3",
+            externally_managed=True,
+            break_system_packages=True,
+        )
+
+    assert res.ok is True
+    assert res.updated is True
+    assert "--break-system-packages" in ran[0]
+
+
+def test_update_from_git_non_editable_pep668_pulls_and_guides(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "setup.py").write_text("", encoding="utf-8")
+    (tmp_path / "surface_ip_inventory").mkdir()
+    (tmp_path / "surface_ip_inventory" / "__init__.py").write_text('__version__ = "1.4.0"\n', encoding="utf-8")
+
+    short_calls = 0
+
+    def fake_run(cmd, **_kwargs):
+        nonlocal short_calls
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return _proc("")
+        if cmd[:3] == ["git", "rev-parse", "--abbrev-ref"]:
+            return _proc("main\n")
+        if cmd[:3] == ["git", "fetch", "--tags"]:
+            return _proc("")
+        if cmd[:3] == ["git", "rev-parse", "--verify"]:
+            return _proc("def\n")
+        if cmd[:3] == ["git", "rev-parse", "--short"]:
+            short_calls += 1
+            return _proc("abc1234\n" if short_calls == 1 else "def5678\n")
+        if cmd[:3] == ["git", "rev-list", "--left-right"]:
+            return _proc("0\t1\n")
+        if cmd[:2] == ["git", "log"]:
+            return _proc("def5678 Update\n")
+        if cmd[:2] == ["git", "diff"]:
+            return _proc("surface_ip_inventory/cli.py\n")
+        if cmd[:3] == ["git", "pull", "--ff-only"]:
+            return _proc("Fast-forward\n")
+        raise AssertionError(f"Should not invoke pip without opt-in: {cmd}")
+
+    res = update_from_git(
+        tmp_path,
+        run_fn=fake_run,
+        which_fn=lambda _: "/usr/bin/git",
+        externally_managed=True,
+        editable=False,
+        break_system_packages=False,
+    )
+
+    assert res.ok is True
+    assert res.updated is True
+    assert any("externally managed" in line.lower() for line in res.details)
+    assert any("pipx install --force" in line for line in res.details)
