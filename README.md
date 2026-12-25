@@ -1,10 +1,31 @@
 # surface-ip-inventory
 
-A modular Python CLI tool for collecting, validating, deduplicating, and scope-filtering IPv4 and IPv6 addresses from official internet asset-search APIs for **authorized external attack-surface discovery and asset inventory**.
+[![CI](https://github.com/VictorAzariah/surface-ip-inventory/actions/workflows/ci.yml/badge.svg)](https://github.com/VictorAzariah/surface-ip-inventory/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/VictorAzariah/surface-ip-inventory)](https://github.com/VictorAzariah/surface-ip-inventory/releases)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Providers](https://img.shields.io/badge/APIs-Shodan%20%7C%20FOFA%20%7C%20Censys%20%7C%20ZoomEye-orange.svg)](#3-supported-providers)
 
-Inspired by Shodan's Facet Analysis view (`ip` facet counts ranked alongside total matching results), `surface-ip-inventory` brings multi-provider IP collection into one repeatable terminal workflow with strict scope enforcement and clean, automation-ready output files.
+A modular Python CLI tool for collecting, validating, deduplicating, and scope-filtering IPv4 and IPv6 addresses from official internet asset-search APIs (**Shodan**, **FOFA**, **Censys**, and **ZoomEye**) for **authorized external attack-surface discovery and asset inventory**.
+
+Inspired by Shodan's Facet Analysis view (`ip` facet counts ranked alongside total matching results), `surface-ip-inventory` unifies multi-provider IP collection into one repeatable terminal workflow with strict scope enforcement, built-in Shodan & FOFA query catalogs, and clean, automation-ready output files.
 
 > **Authorization Required:** This tool must ONLY be run against domains, ASNs, and IP ranges that you own or have explicit written permission to assess. It requires a mandatory `scope.json` file and explicit authorization confirmation before running any collection.
+
+## Quick Start
+
+```bash
+git clone https://github.com/VictorAzariah/surface-ip-inventory.git
+cd surface-ip-inventory
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env && cp scope.json.example scope.json
+
+python main.py providers                 # Check configured API keys (never prints secrets)
+python main.py queries --shodan          # Browse Shodan filters & inventory queries
+python main.py queries --fofa            # Browse FOFA operators, fields & queries
+python main.py collect --provider shodan --query 'http.html:"WordPress"' --scope scope.json
+```
 
 ---
 
@@ -371,6 +392,14 @@ All output directories are created automatically.
 ## 12. Responsible-Use Disclaimer
 
 `surface-ip-inventory` is intended strictly for **authorized security assessments, asset inventory, defensive monitoring, and research** against systems you own or have explicit written permission to evaluate. Users are solely responsible for complying with applicable laws, regulations, contractual agreements, and each provider's Terms of Service and API usage limits. The authors assume no liability for misuse or unauthorized use of this software.
+
+---
+
+## Contributing & Security
+
+- Contributions (new official API adapters, bug fixes, docs) are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+- To report a security issue privately, see [SECURITY.md](SECURITY.md).
+- Found this tool useful? Consider starring the repo or opening an [issue](https://github.com/VictorAzariah/surface-ip-inventory/issues) for feature requests and provider suggestions.
 
 ---
 
